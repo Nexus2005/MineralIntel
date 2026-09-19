@@ -19,6 +19,9 @@ repo is deliberately untouched).
 | Node / npm | **v24.13.0** / **11.6.2** (pnpm 10.x and yarn also present) |
 | Git | 2.52.0.windows.1 · identity `Omkar Ahirrao <omkarahirrao2005@gmail.com>` |
 | PostgreSQL | **native 18.1**, service `postgresql-x64-18` **Running**, port **5432** accepting connections, `psql`/`initdb`/`pg_ctl` on PATH |
+| Supabase DB | project `svpiagqrbiodngbeuaad`, **PostgreSQL 17.6**, reached over IPv4 via the Supavisor pooler at **`aws-0-ap-southeast-2.pooler.supabase.com:5432`** (Singapore). User `postgres.<project-ref>`. Migrations applied and verified |
+| Supabase Storage | reachable over HTTPS, authenticated (`/storage/v1/version` -> 1.73.1). Reserved for captured documents |
+| OpenAlex | free API key **present and verified**: `X-RateLimit-Limit = 10000`, `X-RateLimit-Limit-USD = 1`, 10 credits ($0.0001) per list call -> **~1000 filtered list calls/day** (vs ~100 unauthenticated) |
 | Docker | CLI 29.2.1, engine **running**. Container `mineralintel-db` = PostgreSQL **15.19** on host port **5433** (volume `criticalminerals_pgdata`) — this is the verified local dev database |
 | DeepSeek API key | **absent** from environment — RAG stays an optional/failing-soft layer until provided |
 | Hosting accounts | unknown — must be confirmed before Phase 12 |
@@ -205,11 +208,15 @@ $ curl.exe /api/v1/health/db -> identical payload (verified via both clients)
   reach the frontend.
 
 ### Known issues
-- `frontend/` still not scaffolded (deliberately deferred; backend-first).
-- `OPENALEX_API_KEY` still unset, so Phase 2 real ingestion is capped at the anonymous
-  $0.01/day budget.
-- The Supabase database is not yet wired: blocked on the pooler region/connection string.
-- Docker Desktop must be running for the dev database (it is currently up).
+- The Supabase **publishable** key returns HTTP 401 on `/rest/v1/`, while the **secret** key
+  authenticates (HTTP 200 on `/storage/v1/bucket`). The publishable key is probably mistyped
+  or already rotated — worth re-copying before any client-side Supabase use.
+- Supabase free-tier projects pause after a period of inactivity; a paused project will make
+  `/api/v1/health/db` return 503 until the dashboard resumes it. The local Docker database
+  (port 5433) remains the offline fallback.
+- The Supabase secret key and database password were pasted into a chat transcript during
+  setup and **should be rotated** (Settings -> API and Settings -> Database).
+- Docker Desktop must be running for the local fallback database (it is currently up).
 
 ### Next task
 Phase 2 — First verified connector (OpenAlex): `SourceConnector` interface, paginated fetch,
@@ -220,3 +227,102 @@ entrypoint, and tests against a mocked HTTP layer.
 **Note:** the phase plan must be rebuilt around verified facts — OpenAlex replaced the
 `mailto` polite pool with API keys in February 2026, so most tutorials are now wrong.
 `docs/DATA_SOURCES.md` holds the confirmed details.
+
+---
+
+## Phase 1b — Supabase (database + storage) and frontend shell
+
+**Status: complete (verified against live Supabase and a production frontend build)**
+
+Objective: connect the application to the user's Supabase project and stand up the Next.js
+frontend per the locked stack.
+
+### Supabase database: solved, and the IPv6 trap
+
+The connection string Supabase's dashboard hands out is the **direct** one:
+
+```
+postgresql://postgres:[YOUR-PASSWORD]@db.svpiagqrbiodngbeuaad.supabase.co:5432/postgres
+```
+
+**That string cannot work on this machine.** `db.<ref>.supabase.co` resolves to **IPv6 only**
+(`2406:da1c:16f1:f600:392a:12c3:1162:8388`, no A record) and there is no IPv6 route here
+(`WinError 10051 network is unreachable`). The dashboard also does not surface the pooler
+region in that panel, so guessing it is a trap: probing the wrong regions returns
+`FATAL: (ENOTFOUND) tenant/user postgres.svpiagqrbiodngbeuaad not found`, which looks like a
+credential failure but is actually a *wrong-host* failure.
+
+Rather than ask for the right string, the region was **discovered by probing** 80
+host/prefix/port combinations in parallel (`scripts/find_pooler_region.py`, run once,
+`aws-0`/`aws-1` x 20 regions x ports 5432/6543). Exactly one region had the tenant:
+
+```
+aws-0-ap-southeast-2.pooler.supabase.com:5432 -> SUCCESS  db=postgres  PostgreSQL 17.6
+aws-0-ap-southeast-2.pooler.supabase.com:6543 -> SUCCESS  db=postgres  PostgreSQL 17.6
+```
+
+**Session mode (5432) is used** rather than transaction mode (6543), because session mode is
+the safe choice for migrations and for SQLAlchemy's connection handling.
+
+### Completed
+- `DATABASE_URL` now points at the Supabase pooler. **The `@` in the password must be
+  percent-encoded as `%40`** or the URL parses to the wrong host.
+- Migration applied to Supabase and verified; local Docker Database retained as documented
+  fallback (one commented line in `.env`).
+- Frontend scaffolded with `create-next-app` (Next **16.3.5**, React 19.2.8, Tailwind **v4**,
+  TypeScript, App Router, `src/`). Flags used: `--typescript --tailwind --eslint --app
+  --src-dir --use-npm --empty --disable-git --yes`. Note `--no-turbopack` does **not** exist
+  in this CLI version, and `--disable-git` avoids a nested repository.
+- `frontend/src/lib/{api-client.ts,types.ts}` plus a dashboard page that renders **real
+  backend state**, including the 503 body when the database is down.
+- `frontend/.env.local` holds `NEXT_PUBLIC_API_BASE_URL`; confirmed ignored
+  (`frontend/.gitignore:34:.env*`).
+
+### Verified tests (real output)
+```
+$ .venv\Scripts\python.exe -m alembic current          (against Supabase)
+38abbd64ce98 (head)
+
+$ .venv\Scripts\python.exe -m alembic check            (against Supabase)
+No new upgrade operations detected.
+
+$ .venv\Scripts\python.exe -m pytest -q                (integration tests vs Supabase)
+31 passed, 2 warnings in 24.82s      <- 24.8s vs 0.9s locally: genuinely networked
+
+$ psql <pooler> -c "\dt"     -> 10 tables: alembic_version, audit_logs, document_entities,
+    document_versions, documents, entities, entity_relationships, ingestion_jobs,
+    relationship_evidence, sources
+$ select version_num from alembic_version;  -> 38abbd64ce98
+
+$ GET /api/v1/health/db      -> {"status":"ok","database":"postgres","server_version":"17.6"}
+
+$ npm run build   (frontend)
+Compiled successfully in 2.7s
+Finished TypeScript in 1690ms
+Route (app):  /  and  /_not-found      <- 3/3 static pages generated
+```
+
+### Decisions
+- **Supabase Postgres is the primary database**; the local Docker container on 5433 is the
+  documented offline fallback. Both were verified working.
+- **A silently-killed long command does not mean the work failed.** A 30s tool timeout killed
+  a `pg_ctl` and an `alembic upgrade` shell while the underlying work had already completed.
+  The correct response is to verify external state (`alembic current`, `\dt`), not to assume
+  failure and re-run blindly. Re-running `upgrade head` was a no-op because the migration was
+  already committed.
+- **The frontend must render failure honestly.** `apiGet` returns a result wrapper instead of
+  throwing, so `/health/db` returning 503 with a diagnostic body is displayed rather than
+  hidden behind a generic error.
+- Long-running verification (network migrations, pytest over the pooler, `npm run build`) must
+  be launched as background processes with logs in `%TEMP%` — writing logs into the repo is
+  what previously leaked `*.out`/`*.err` files into a commit.
+
+### Next task
+Phase 2 — the first real connector (OpenAlex), now fully unblocked by the verified API key.
+`SourceConnector` interface, pagination, `429` back-off distinct from `400` (never retry a
+400), inverted-index abstract reconstruction with null-checking, idempotent upsert keyed on
+the OpenAlex work ID, job rows with counts and `error_log`, a CLI entrypoint, and tests
+against a mocked HTTP layer.
+
+`scripts/find_pooler_region.py` is kept in the repo: it documents how the region was found
+and can re-verify the connection if the project ever moves.

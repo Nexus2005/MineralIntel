@@ -57,6 +57,32 @@ psql -U postgres -c "CREATE ROLE mineralintel LOGIN PASSWORD 'choose-a-password'
 psql -U postgres -c "CREATE DATABASE mineralintel OWNER mineralintel;"
 ```
 
+### 1b. Supabase (database, and storage for later phases)
+
+The **direct** connection string Supabase shows in the dashboard
+(`...@db.<project-ref>.supabase.co:5432/postgres`) is **IPv6-only** and cannot be reached
+from a network without an IPv6 route. Use the **pooler** over IPv4 instead:
+
+```
+postgresql+psycopg://postgres.<project-ref>:<password>@aws-0-ap-southeast-2.pooler.supabase.com:5432/postgres
+```
+
+- Username is `postgres.<project-ref>`, **not** `postgres`.
+- Port **5432** is session mode (safe for migrations and SQLAlchemy); 6543 is transaction mode.
+- **Percent-encode the password**: a literal `@` must be written `%40`, otherwise the URL
+  parses to the wrong host.
+- The region for this project is **ap-southeast-2**. If it ever changes, run:
+
+```powershell
+$env:SUPA_PW = '<database password>'
+backend\.venv\Scripts\python.exe scripts\find_pooler_region.py
+Remove-Item Env:SUPA_PW
+```
+
+The local Docker database on port 5433 stays available as an offline fallback (one line swap
+in `.env`); Supabase free-tier projects pause after inactivity, which shows up as
+`/api/v1/health/db` returning 503.
+
 ### 2. Backend
 
 ```powershell

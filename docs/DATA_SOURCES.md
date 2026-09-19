@@ -41,6 +41,19 @@ Published pricing: singleton request free · **list request $0.0001 + 10 credits
 key only **$0.01/day** (roughly 100 filtered list calls per day). Exceeding limits returns
 **HTTP 429**; an invalid filter returns **HTTP 400** (permanent error — do not retry).
 
+**Verified with the project's API key (2026-09-19)** — the key takes effect immediately and
+is a ~10x quota upgrade:
+
+| Header | Unauthenticated | With key |
+|---|---|---|
+| `X-RateLimit-Limit` | 1000 credits | **10000** credits |
+| `X-RateLimit-Limit-USD` | 0.1 | **1** |
+| `X-RateLimit-Credits-Used` | 10 | 10 (unchanged) |
+| `X-RateLimit-Remaining` | 779 | **9990** |
+
+A filtered list call reports `"cost_usd": 0.001` in the response body, so the daily budget is
+about **1000 filtered list requests** — ample for MVP-scale ingestion.
+
 ### Verified queries
 
 | Purpose | Query | Result |
