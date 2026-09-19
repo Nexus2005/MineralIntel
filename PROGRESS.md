@@ -29,6 +29,66 @@ repo is deliberately untouched).
 
 ---
 
+## Phase 2 — First real connector (OpenAlex)
+
+**Status: complete (verified)**
+
+Objective: real records flowing from a real source into the real database, with retry
+policy, idempotency, provenance and a job log — plus honest handling of missing abstracts.
+
+### Completed
+- `app/services/ingestion/base.py` — `SourceConnector` interface, `FetchPage`,
+  `MappedRecord`, and a typed error hierarchy: `PermanentSourceError` (400 — never
+  retried), `TransientSourceError` (5xx — exponential back-off), `RateLimitedError`
+  (429 — honours the server's `Retry-After` before our own back-off).
+- `app/services/ingestion/openalex.py` — verified connector: cursor paging
+  (`per_page` max 100), key-authenticated quota, inverted-index abstract
+  reconstruction, DOI prefix stripping, OpenAlex→our `document_type` mapping,
+  author/institution-country extraction. Behaviour claims are documented in
+  `docs/DATA_SOURCES.md`, all confirmed live before coding.
+- `app/services/ingestion/runner.py` — source row upsert, job row lifecycle
+  (`running` → `succeeded|partial|failed`, never left dangling), per-record SAVEPOINT
+  so one bad record cannot poison the batch, content-hash change detection with
+  `document_versions` snapshots, idempotent upsert on
+  `(source_id, source_record_id)`.
+- `app/repositories/documents.py` — upsert + versioning logic.
+- `app/workers/ingest.py` — CLI with a `--dry-run` mode as the documented first step
+  (verifies quota/filters/mapping with zero DB writes).
+
+### Bug found and fixed during testing
+- Runner bug (real, caught by tests): when a transient error exhausted its retries,
+  the exception escaped `run()` and the job row stayed `running` forever with no
+  counts and no `error_log` — exactly the failure the job table exists to prevent.
+  Fixed: exhausted retries now break the loop with `fatal` set, so `_finish` closes
+  the job with status `failed` and a full error log.
+- Test-helper bug: `record("boom")` was uniquified to `boom-<hex>`, so the fake
+  connector's error trigger never fired.
+
+### Verified tests (real output)
+- `python -m pytest app/tests -q` → **`75 passed, 2 warnings in 129.57s`** (against
+  Supabase; ~15s against local Docker Postgres).
+- `test_ingestion_runner.py` alone → `10 passed in 111.19s`.
+
+### Live end-to-end dry-run (real API, real key, no DB writes)
+```
+source : openalex
+filter : title_and_abstract.search:lithium extraction,institutions.country_code:IN
+matched upstream: 513
+fetched         : 5 records (dry run, nothing written)
+  W7213538676  paper  2026-09-18  doi:10.11591/ijece.v16i5.pp2365-2378  abstract: 2213 chars
+  W7210270731  paper  2026-09-06  doi:10.1016/j.talanta.2026.130571  abstract: none
+  notes        : "no abstract available upstream; no open-access copy"
+```
+Reconstructed abstracts (2213/1579 chars) prove the inverted-index rebuild works on
+live data; the null-abstract record proves the missing-data path is honest.
+
+### Not yet done (next)
+- Real (non-dry-run) ingestion into Supabase + idempotency re-run proof.
+- Search / documents / sources API endpoints (Phase 6 pull-forward) so the UI has data.
+- Frontend dashboard design pass per the user's login.html/builder.html quality bar.
+
+---
+
 ## Phase 0 — Repo & environment setup
 
 **Status: complete (verified)**
