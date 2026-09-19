@@ -4,7 +4,12 @@ Loaded from environment variables and an optional local `.env` file.
 Never hardcode secrets here - `.env` is gitignored.
 """
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# config.py -> core -> app -> backend -> <repo root>
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class Settings(BaseSettings):
@@ -32,7 +37,13 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = ""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Resolve .env by absolute path. A bare ".env" would be looked up relative to
+    # the process working directory, so `uvicorn` started from backend/ would
+    # silently ignore the repo-root .env file. Later entries take precedence.
+    model_config = SettingsConfigDict(
+        env_file=(str(REPO_ROOT / ".env"), ".env"),
+        extra="ignore",
+    )
 
 
 settings = Settings()
