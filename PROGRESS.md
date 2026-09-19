@@ -86,6 +86,60 @@ live data; the null-abstract record proves the missing-data path is honest.
 - Entity extraction & linking (Phase 5), evidence graph (Phase 8).
 - Frontend is dev-verified locally; not yet deployed to a public URL (Phase 12).
 
+### Phase 4 — unified runner (`run.ps1` / `run.cmd`) (verified same session)
+Gap reported by the user: there was **no single command** — the README required two
+terminals and manual `cd` into each directory. Now:
+
+```
+.\run.ps1            # dev (start + wait + stream), default
+.\run.ps1 setup      # venv, deps, .env, frontend/.env.local
+.\run.ps1 migrate    # alembic upgrade + schema-vs-model check
+.\run.ps1 test       # backend pytest + frontend build
+.\run.ps1 status     # ports, health, DB version, indexed counts
+.\run.ps1 start      # background (idempotent)
+.\run.ps1 stop       # kills pid tree + anything stale on the ports
+.\run.ps1 logs       # tail backend/frontend logs
+.\run.ps1 ingest -- --query "..." --country IN --limit 25
+.\run.ps1 help
+```
+`run.cmd` is a `cmd.exe` wrapper using `-ExecutionPolicy Bypass` so it cannot be blocked
+by execution policy. Runner state (pids, logs) lives in `.run/`, which is gitignored.
+
+Design decisions were driven by failures hit earlier in this project, not by preference:
+- **Port collision detection**: two uvicorn processes silently held port 8000 and the live
+  one served *old code* — a new route 404'd against a "running" server. The runner now
+  refuses to start a second server and says which pid holds the port.
+- **`taskkill /T`**: `uvicorn --reload` and `next dev` both spawn children; killing only the
+  launcher leaves the listener behind, which is how the orphan above survived.
+- **Wait-for-answer before claiming success**, so "started" is never asserted prematurely.
+- **503 treated as a valid answer**, not a crash: a paused Supabase project is a DB
+  problem and `status` reports `error_type`/`detail` verbatim.
+
+Bugs found while building and testing the runner (both fixed):
+1. **`migrate` aborted with `NativeCommandError`.** With `$ErrorActionPreference = 'Stop'`,
+   PowerShell treats *any* stderr from a native command as terminating — and alembic logs
+   `INFO [alembic.runtime.migration] ...` to **stderr**, so a successful migration looked
+   like a fatal error. Fixed with `Invoke-Native`/`Get-NativeOutput` helpers that scope
+   `ErrorActionPreference` to `Continue` and merge stderr into the output stream, while
+   still checking `$LASTEXITCODE` explicitly.
+2. **Comment-based help was invisible** to `Get-Help` because a `#!/usr/bin/env pwsh`
+   shebang line preceded the help block. Removed the shebang (meaningless on Windows).
+
+Verified this session: `stop` freed stale pids on 8000/3000; `status` reported honest
+failures while everything was down; one `dev` command started both services, waited, and
+reported `postgres 17.6 / 34 records / 1 source / 4 jobs / frontend HTTP 200`;
+re-running `start` did **not** duplicate servers; `migrate` reported
+`migrations applied` + `schema matches the models exactly`; `ingest -- ... --dry-run`
+forwarded arguments correctly; `run.cmd status` exited 0.
+
+**Data-quality observation (for Phase 5):** an unfiltered
+`title_and_abstract.search:lithium extraction` dry run returned 16,518 matches including
+near-duplicate low-quality Zenodo deposits (two records with the identical title
+"HCTGS v39" and sequential DOIs). OpenAlex keyword matching is loose, so relevance
+filtering and entity-level verification are genuinely necessary — keyword match alone is
+not evidence. The 34 records already ingested (country=IN filtered) are legitimate
+research papers, but this is a warning against presenting raw keyword counts as findings.
+
 ### Phase 3 — AI assistant + functional UI (verified same session)
 - **LLM provider resolved (a real dead end, documented).** The supplied tokenharbor
   key does NOT work against `tokenharbor.com`: that domain is **parked for sale**

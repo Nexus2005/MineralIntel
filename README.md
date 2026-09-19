@@ -63,9 +63,54 @@ docs/        DATA_SOURCES, API, TESTING, DEPLOYMENT
 PROGRESS.md  persistent phase log - the project's memory
 ```
 
-## Local setup (Windows PowerShell)
+## Run it — one command from the project root
 
-### 1. Database (verified working path)
+Everything is driven by `run.ps1` (with `run.cmd` as a wrapper for `cmd.exe` or
+double-clicking). All paths are derived from the script location, so it works from any
+working directory.
+
+```powershell
+.\run.ps1              # start backend + frontend, wait until both answer, stream status
+.\run.ps1 setup        # first time only: venv, dependencies, .env, frontend/.env.local
+.\run.ps1 status       # is it up? DB version, indexed record counts
+.\run.ps1 migrate      # apply migrations and verify schema matches the models
+.\run.ps1 test         # backend pytest suite + frontend build (type-checks)
+.\run.ps1 stop         # stop servers, and clear anything stale holding the ports
+.\run.ps1 logs         # tail backend and frontend logs
+.\run.ps1 ingest -- --query "cobalt recycling" --country IN --limit 25
+.\run.ps1 help         # full usage
+```
+
+Then open **http://localhost:3000** (UI) or **http://127.0.0.1:8000/docs** (interactive API docs).
+
+Why this exists, rather than two terminals:
+
+| Behaviour | Why it matters |
+|---|---|
+| Detects a port already in use and **refuses** to start a second server | A stale server makes the API look "running" while serving old code — this actually happened during development (a new route returned 404 against a live process) |
+| `stop` kills the process **tree** (`taskkill /T`) and anything still holding the ports | `next dev` and `uvicorn --reload` both spawn children; leaving orphans behind is the root cause of the above |
+| Waits until the backend actually answers before declaring success | Prevents "it started" claims that are not true yet |
+| Reports the 503 database body as content, not as a crash | A paused Supabase project is a database problem, not an app failure |
+| `-Detach` starts in the background; re-running `start` is idempotent | Safe to run in scripts and CI |
+
+Useful flags: `-Detach`, `-BackendPort`, `-FrontendPort`.
+
+## Manual setup (if you prefer to do it by hand)
+
+### 1. Environment file
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+
+Never commit `.env` and never paste its contents into a chat — it holds the database
+password and API keys.
+
+### 2. Database
+
+The default is **Supabase over the IPv4 pooler** (see §1b). For a fully offline setup, a
+local Docker PostgreSQL 15 is available on host port **5433**:
 
 ```powershell
 docker compose up -d db
@@ -75,18 +120,13 @@ docker compose ps
 
 Host port **5433** is deliberate: a native PostgreSQL 18 service already owns 5432 on this
 machine, so mapping to 5432 would fail to bind. Data persists in the named volume
-`criticalminerals_pgdata`, and the container can be recreated at any time without data loss.
-
-Create the env file (it is gitignored - never commit it):
+`criticalminerals_pgdata`.
 
 ```powershell
-Copy-Item .env.example .env
-notepad .env
 # DATABASE_URL=postgresql+psycopg://mineralintel:mineralintel@127.0.0.1:5433/mineralintel
 ```
 
-Alternative: to use the already-installed native **PostgreSQL 18** on port 5432 instead,
-create the role and database once and put that password in `DATABASE_URL`:
+Alternative: use the native **PostgreSQL 18** on 5432 — create the role and database once:
 
 ```powershell
 # You will be prompted for the postgres superuser password you set at install time.
@@ -126,27 +166,45 @@ in `.env`); Supabase free-tier projects pause after inactivity, which shows up a
 cd backend
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[dev]"
+.venv\Scripts\python.exe -m alembic upgrade head     # apply the schema
+.venv\Scripts\python.exe -m alembic check            # -> No new upgrade operations detected.
 .venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
+
+Note: `uvicorn` must be started **from `backend/`** so that `app.main:app` resolves.
+The repo-root `.env` is located by absolute path in `config.py`, so the app does not need
+to be launched from the root. (`.\run.ps1` handles all of this for you.)
 
 Apply the schema, then verify both endpoints:
 
 ```powershell
-.venv\Scripts\python.exe -m alembic upgrade head
-.venv\Scripts\python.exe -m alembic check
-# -> No new upgrade operations detected.
-
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 # -> {"status":"ok","env":"development"}
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/health/db
-# -> {"status":"ok","database":"mineralintel","server_version":"15.19"}
+# -> {"status":"ok","database":"postgres","server_version":"17.6"}
 ```
 
-Tests:
+### 3. Frontend
 
 ```powershell
-cd backend
-.venv\Scripts\python.exe -m pytest -q
+cd frontend
+npm install
+npm run dev        # http://localhost:3000
+```
+
+`frontend/.env.local` holds `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000`.
+
+### 4. Tests
+
+```powershell
+.\run.ps1 test     # backend suite + frontend build
+```
+
+Or individually:
+
+```powershell
+cd backend;  .venv\Scripts\python.exe -m pytest -q
+cd frontend; npm run build
 ```
 
 ## Conventions

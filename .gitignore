@@ -29,6 +29,9 @@ uv.out
 uv.err
 *.out
 
+# ---- Runner state (pids + logs) ----
+.run/
+
 # ---- OS / editors ----
 .DS_Store
 Thumbs.db

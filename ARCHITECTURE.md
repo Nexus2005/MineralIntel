@@ -21,6 +21,28 @@ PostgreSQL 18  (records · entities · evidence · FTS · raw JSONB)
 External evidence sources: OpenAlex (verified) · Crossref (partially verified) · CSV imports
 ```
 
+## Operational entry point
+
+A single runner at the project root drives everything, so no component has to be started
+by hand and no path is assumed:
+
+```
+run.ps1   (run.cmd wraps it for cmd.exe / double-click)
+  setup · migrate · dev · start · stop · status · test · logs · ingest · help
+```
+
+State lives in `.run/` (pid files + logs, gitignored). Two behaviours are deliberate
+because they caused real failures during development:
+
+- It **refuses to start a second server** when a port is occupied and reports the pid
+  holding it — a stale uvicorn once served old code while appearing "running".
+- `stop` kills the **process tree** (`taskkill /T`), because `uvicorn --reload` and
+  `next dev` both spawn children that otherwise survive as orphans.
+
+External commands go through `Invoke-Native`, which scopes `$ErrorActionPreference` to
+`Continue` for the duration of the call: alembic logs to **stderr**, and under a global
+`Stop` preference PowerShell treats that as a terminating `NativeCommandError`.
+
 ## Stack (locked for MVP)
 
 | Layer | Choice |
@@ -28,12 +50,12 @@ External evidence sources: OpenAlex (verified) · Crossref (partially verified) 
 | Frontend | Next.js + TypeScript + Tailwind (minimal) |
 | Backend | Python 3.11 + FastAPI + Pydantic v2 |
 | ORM / migrations | SQLAlchemy 2.x + Alembic |
-| Database | PostgreSQL 18 (native service on 5432) |
+| Database | Supabase PostgreSQL 17.6 via IPv4 pooler (local Docker PG15 on 5433 as fallback) |
 | Search | PostgreSQL full-text (`tsvector`, `ts_rank`) |
 | Graph | Relational edge tables + adjacency queries |
 | Jobs | DB-backed job table + worker process |
-| AI | Pluggable LLM provider; app fully usable without it |
-| Tests | Pytest (backend) |
+| AI | Pluggable LLM provider (tokenharbor `deepseek-v4.1-flash`); app fully usable without it |
+| Tests | Pytest (backend, 97 tests) + Next.js build/type-check (frontend) |
 
 Rejected at MVP: Neo4j, Redis, Kubernetes, vector DBs, microservices, GraphQL.
 
