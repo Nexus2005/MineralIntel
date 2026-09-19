@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:15
+    container_name: mineralintel-db
+    environment:
+      POSTGRES_USER: mineralintel
+      POSTGRES_PASSWORD: mineralintel
+      POSTGRES_DB: mineralintel
+    ports:
+      # Host port 5433 on purpose: the native PostgreSQL 18 service already
+      # owns 5432 on this machine. Using 5432 here would fail to bind.
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mineralintel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
