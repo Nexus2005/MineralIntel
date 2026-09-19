@@ -50,7 +50,9 @@ def test_table_ddl_compiles_for_postgresql(table_name):
 def test_index_ddl_compiles_for_postgresql(table_name):
     table = Base.metadata.tables[table_name]
     for index in table.indexes:
-        assert "CREATE INDEX" in str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+        ddl = str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+        # Unique indexes compile as "CREATE UNIQUE INDEX".
+        assert "CREATE" in ddl and "INDEX" in ddl
 
 
 def test_search_vector_is_a_stored_generated_column():

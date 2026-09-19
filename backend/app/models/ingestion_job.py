@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Text, text
+from sqlalchemy import CheckConstraint, DateTime, Index, ForeignKey, Integer, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -49,7 +49,10 @@ class IngestionJob(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     error_log: Mapped[list[Any]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
-    idempotency_key: Mapped[str | None] = mapped_column(Text, unique=True)
+    # Prevents two *concurrently active* runs of the same logical job (double-click,
+    # overlapping cron). Enforced by a partial unique index so that completed jobs
+    # never block a legitimate re-run — see migration 578b40f21c11.
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
 
     source: Mapped["Source"] = relationship(lazy="joined")  # noqa: F821
 
@@ -62,6 +65,12 @@ class IngestionJob(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "records_fetched >= 0 AND records_created >= 0 "
             "AND records_updated >= 0 AND records_failed >= 0",
             name="ck_ingestion_jobs_counts_non_negative",
+        ),
+        Index(
+            "uq_ingestion_jobs_active_idempotency",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
         ),
     )
 
