@@ -31,11 +31,17 @@ class Settings(BaseSettings):
     contact_email: str = ""
 
     # ---- LLM provider (optional layer; the app must work without it) ----
-    # DeepSeek is OpenAI-compatible. base_url: https://api.deepseek.com
+    # OpenAI-compatible chat-completions endpoint. Verified 2026-09-19 via live
+    # GET /v1/models with a thk_live_ key:
+    #   base_url = https://tokenharbor.ai/v1   (tokenharbor.COM is a PARKED DOMAIN)
+    #   model    = deepseek-v4.1-flash:free    (":free" ids never charge the balance)
+    # If the endpoint is unreachable, the assistant degrades to an honest
+    # 'ai_unavailable' response and the rest of the app is unaffected.
     llm_provider: str = ""
     llm_model: str = ""
     llm_api_key: str = ""
     llm_base_url: str = ""
+    llm_timeout_seconds: float = 45.0
 
     # Resolve .env by absolute path. A bare ".env" would be looked up relative to
     # the process working directory, so `uvicorn` started from backend/ would

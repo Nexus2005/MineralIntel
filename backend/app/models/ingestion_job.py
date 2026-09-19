@@ -41,6 +41,12 @@ class IngestionJob(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     records_updated: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    # Persisted so the counters reconcile exactly:
+    # fetched = created + updated + unchanged + failed. Without it the UI shows
+    # numbers that silently fail to add up, which is unacceptable for an audit trail.
+    records_unchanged: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     records_failed: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
@@ -63,7 +69,8 @@ class IngestionJob(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         ),
         CheckConstraint(
             "records_fetched >= 0 AND records_created >= 0 "
-            "AND records_updated >= 0 AND records_failed >= 0",
+            "AND records_updated >= 0 AND records_unchanged >= 0 "
+            "AND records_failed >= 0",
             name="ck_ingestion_jobs_counts_non_negative",
         ),
         Index(

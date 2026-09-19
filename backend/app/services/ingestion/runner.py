@@ -231,6 +231,7 @@ class IngestionRunner:
         # records_created counts newly inserted rows; updates are tracked separately.
         job.records_created = result.records_created
         job.records_updated = result.records_updated
+        job.records_unchanged = result.records_unchanged
         job.records_failed = result.records_failed + (0 if fatal is None else 1)
         job.error_log = result.errors + (
             [{"stage": "fetch", "message": fatal}] if fatal else []

@@ -83,8 +83,56 @@ Reconstructed abstracts (2213/1579 chars) prove the inverted-index rebuild works
 live data; the null-abstract record proves the missing-data path is honest.
 
 ### Not yet done (next)
-- Frontend dashboard design pass per the user's login.html/builder.html quality bar.
 - Entity extraction & linking (Phase 5), evidence graph (Phase 8).
+- Frontend is dev-verified locally; not yet deployed to a public URL (Phase 12).
+
+### Phase 3 — AI assistant + functional UI (verified same session)
+- **LLM provider resolved (a real dead end, documented).** The supplied tokenharbor
+  key does NOT work against `tokenharbor.com`: that domain is **parked for sale**
+  (302 -> domain broker). DNS resolves and port 80 answers, but TCP 443 times out.
+  The live host is **`tokenharbor.ai`** (`.env` `LLM_BASE_URL=https://tokenharbor.ai/v1`).
+  Working model string on the wire: **`deepseek-v4.1-flash`**. `.env.example` now warns
+  not to "fix" this back to `.com`.
+- **RAG pipeline built** (`app/services/rag/{llm,assistant}.py`, `POST /api/v1/assistant/ask`):
+  retrieve top-K via FTS -> bounded evidence context -> generate -> **validate cited IDs
+  against the retrieved set** -> return. Statuses: `answered`, `insufficient_evidence`,
+  `ai_unavailable`, `error`.
+- **Bug found and fixed:** the evidence block demonstrated records as `[<uuid>] Title`
+  while the system prompt required citations as `[doc:<uuid>]` — a format mismatch that
+  made the model emit no usable citation tokens. Demonstration now matches the required
+  format, and provider errors surface the real reason instead of only the class name.
+- **Live proof (HTTP, not internal call):** `status=answered`, `model=deepseek-v4.1-flash`,
+  `latency=1483ms`, 5 citations, 5 evidence rows. The answer separated
+  **"What the records state"** from **"Interpretation (not stated in the records)"** and
+  explicitly reported that the records do **not** describe brine evaporation or hard-rock
+  acid leaching — the honest-refusal behaviour the PRD requires.
+- **UI built** (5 pages, Next.js 16 / React 19 / Tailwind v4), design language taken from
+  the supplied `login.html` / `builder.html` references: `/`, `/search`,
+  `/documents/[id]`, `/assistant`, `/sources`. Every panel is fed by a live endpoint;
+  loading / empty / error / 503 states are all handled.
+- **Ingestion API added** (`app/api/v1/ingestion.py`): `GET /ingestion/jobs` and
+  `POST /ingestion/run` (background thread, own session). A duplicate identical run is
+  rejected with **409** via the partial unique index from Phase 2b.
+- **Reconciling counters fixed:** `fetched` did not equal created+updated+failed because
+  `records_unchanged` was tracked in memory but never persisted. Added the column
+  (migration `1df95234f646`, incl. the CHECK constraint that Alembic does not autodetect),
+  surfaced it in the API and the jobs table. Verified: `fetched=10 = 0+0+10+0`.
+- **Verified live through HTTP:** POST-triggered ingestion `fetched=10 created=9 failed=0`;
+  identical re-run `unchanged=10`; metrics `34 documents / 1 source / 4 jobs`; search
+  `q=lithium` -> 23 hits; all 10 routes present in `/openapi.json`.
+- **Two bugs caught by verification, not assumed away:**
+  1. `GET /ingestion/jobs?limit=500` was silently clamped instead of rejected — the test
+     expected 422. Fixed with `Query(ge=1, le=100)` so the contract is explicit.
+  2. A stale `uvicorn` from earlier in the session held port 8000, so the new process
+     failed to bind (`Errno 10048`) and served **old code missing the new routes**. Only
+     noticed because `/api/v1/ingestion/jobs` returned 404 against a "running" server.
+- Tests: **`97 passed, 2 warnings in 182.91s`** (full suite, against Supabase);
+  frontend `npm run build` compiles and type-checks all 5 routes.
+- **Known limitation (documented, not hidden):** the run executes in an in-process thread
+  (MVP DB-backed job model, no Redis). If the API process restarts mid-run the job row
+  remains `running`; the CLI (`python -m app.workers.ingest`) is the durable path for
+  large backfills. Jobs created before migration `1df95234f646` show `unchanged=0` and so
+  cannot reconcile retroactively — their counters were recorded before the column existed.
 
 ### Phase 2b — read APIs + idempotency fix (verified same session)
 - **Real ingestion into Supabase:** first run `created=25`, identical re-run

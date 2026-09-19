@@ -12,16 +12,53 @@ relationship carries type, evidence, extraction method, confidence and review st
 
 ## Status
 
-Phases 0-1 complete (see `PROGRESS.md`). Backend-first: the API, ingestion, provenance and
-search are built and verified before any UI polish.
+Phases 0–3 complete and verified against real data (see `PROGRESS.md`).
+
+| Layer | State |
+|---|---|
+| Database | 9 tables + Alembic baseline on Supabase PostgreSQL 17.6, `alembic check` clean |
+| Ingestion | OpenAlex connector; **25 lithium + 9 cobalt records** ingested with provenance |
+| Idempotency | Re-running an identical ingestion creates 0 duplicates (`unchanged=10/10`) |
+| Read APIs | search, documents, sources, metrics, ingestion jobs/run — all DB-backed |
+| AI assistant | Live grounded answers via tokenharbor (`deepseek-v4.1-flash`), citations validated |
+| Frontend | 5 pages, production build clean, every panel fed by a live endpoint |
+| Tests | **97 passed** (backend, against Supabase) · frontend type-checked |
+
+## UI pages
+
+| Route | What it shows |
+|---|---|
+| `/` | Live health (API + DB version), DB-backed metric cards, records-by-year and by-type from real counts |
+| `/search` | Full-text search with type/year/source filters, sort, pagination, deep links (`?q=`) |
+| `/documents/[id]` | Full provenance — source, DOI, dates, original URL, raw upstream metadata |
+| `/assistant` | Grounded Q&A: cited answer + retrieved evidence, honest "insufficient evidence" state |
+| `/sources` | Connector list with live document counts, job history, and a working ingest trigger |
+
+The visual language follows the supplied `login.html` / `builder.html` references: Inter
+typography, `#167dff` primary blue, white cards on a soft dot-grid canvas. It is a
+functional evidence UI, not a decorated mockup — every number is a live database value.
+
+## API surface
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/health` | Process liveness |
+| GET | `/api/v1/health/db` | Database reachability + real server version (503 body is informative, not generic) |
+| GET | `/api/v1/search` | FTS over title+abstract (`websearch_to_tsquery` + `ts_rank`), filters, pagination |
+| GET | `/api/v1/documents/{id}` | One record with full provenance and preserved raw metadata |
+| GET | `/api/v1/sources` | Sources with document counts and last job status |
+| GET | `/api/v1/metrics` | DB-backed counts (by type, by year, missing dates disclosed) |
+| GET | `/api/v1/ingestion/jobs` | Recent jobs with real counters and error log |
+| POST | `/api/v1/ingestion/run` | Trigger a real ingestion; 409 if an identical run is active |
+| POST | `/api/v1/assistant/ask` | Grounded answer with validated citations, or an honest fallback |
 
 ## Repository layout
 
 ```
 backend/     FastAPI + SQLAlchemy + Alembic (Python 3.11)
-frontend/    Next.js + TypeScript + Tailwind (Phase 7)
+frontend/    Next.js 16 + TypeScript + Tailwind v4
 data/        samples/ (dev-only, clearly labelled) and fixtures/ (tests)
-scripts/     operational scripts
+scripts/     operational scripts (environment verifier, pooler-region finder, LLM probe)
 docs/        DATA_SOURCES, API, TESTING, DEPLOYMENT
 PROGRESS.md  persistent phase log - the project's memory
 ```

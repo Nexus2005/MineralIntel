@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AutoFlow — Comment → DM builder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Caveat:wght@500;600&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--ink:#0b0b0b;--mut:#5b6b7f;--mut2:#6b7a8d;--line:#e9e9e9;--bg:#efefef;--blue:#167dff;--sky:#29b6ff;--orange:#ff9f0a;--card:#fff;--r:20px;--shadow:0 18px 44px rgba(20,50,110,.10)}
+body{font-family:'Inter',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);overflow-x:hidden}
+.app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+.side{background:#fff;border-right:1px solid #eee;padding:22px 14px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;background-image:none}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:21px;letter-spacing:-.02em;padding:0 10px 18px}
+.trimark{--d:10px;--g:3px;display:inline-flex;flex-direction:column;align-items:center;gap:var(--g);vertical-align:middle}
+.trimark i{width:var(--d);height:var(--d);border-radius:50%;background:#111;display:block}
+.trimark i:first-child{background:var(--sky)}
+.trimark .tr{display:flex;gap:var(--g)}
+.snav{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;font-size:14.5px;font-weight:500;color:#2b332f;cursor:pointer;text-decoration:none}
+.snav svg{width:19px;height:19px;flex-shrink:0}
+.snav:hover{background:#f4f7fb}
+.snav.active{background:#e8f1ff;color:#111;font-weight:600}
+.snav .cnt{margin-left:auto;background:#eef1ef;border-radius:8px;font-size:12px;padding:2px 9px;color:#555}
+.sdiv{border-top:1px solid var(--line);margin:12px 4px}
+.upcard{margin-top:auto;background:linear-gradient(180deg,#f6faff,#e9f2ff);border:1px solid #e4efff;border-radius:16px;padding:18px 16px}
+.upcard b{display:block;margin:8px 0 6px;font-size:15px}
+.upcard p{font-size:12.5px;color:var(--mut);line-height:1.55}
+.upcard button{width:100%;margin-top:12px;background:var(--blue);color:#fff;border:0;border-radius:12px;padding:12px;font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit;box-shadow:0 12px 26px rgba(22,125,255,.35)}
+.main{padding:18px 28px 60px;min-width:0;background:#fbfbfb;background-image:radial-gradient(#e2e2e2 1.1px,transparent 1.2px);background-size:11px 11px;border-left:1px solid #e8e8e8}
+.topbar{display:flex;align-items:center;gap:16px}
+.search{flex:1;max-width:560px;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 16px;color:#888;font-size:14px;box-shadow:0 6px 14px rgba(0,0,0,.04)}
+.search input{flex:1;border:0;outline:none;font-size:14px;font-family:inherit;background:transparent;min-width:0}
+.search kbd{background:#f1f3f1;border-radius:6px;padding:2px 8px;font-size:12px;font-family:inherit}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:16px}
+.bell{position:relative;border:0;background:none;cursor:pointer;color:#222}
+.bell i{position:absolute;top:-2px;right:-2px;width:9px;height:9px;background:#f04438;border-radius:50%;border:2px solid #fff}
+.uavatar{width:38px;height:38px;border-radius:50%;background:#111;color:#fff;display:grid;place-items:center;font-weight:700}
+.uname{font-size:14.5px;font-weight:600}
+.eyepill{display:inline-block;background:#e8f1ff;color:var(--blue);font-size:11.5px;font-weight:700;letter-spacing:.18em;border-radius:99px;padding:8px 18px}
+.crumbs{font-size:13px;color:var(--mut2);margin:20px 0 8px;display:flex;align-items:center;gap:8px}
+.bh{display:flex;align-items:flex-start;gap:16px}
+.bh h1{font-size:clamp(28px,3.4vw,44px);letter-spacing:-.03em;line-height:1.08;font-weight:600}
+.bh h1 span{background:linear-gradient(90deg,#167dff,#7c3aed);-webkit-background-clip:text;background-clip:text;color:transparent}
+.bh p{color:var(--mut);font-size:15px;line-height:1.6;margin-top:10px;max-width:560px}
+.scriptnote{font-family:'Caveat',cursive;font-size:22px;color:var(--mut2);transform:rotate(-3deg);line-height:1.15}
+.topact{margin-left:auto;display:flex;gap:10px;flex-shrink:0}
+.btn-ghost{background:#fff;border:1px solid #c9d3e0;border-radius:10px;padding:10px 20px;font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit}
+.btn-go{background:var(--blue);border:0;color:#fff;border-radius:12px;padding:12px 24px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;box-shadow:0 12px 26px rgba(22,125,255,.35)}
+.btn-go:disabled{background:#a9c3f5;box-shadow:none;cursor:not-allowed}
+/* layout */
+.builder{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:28px;align-items:start;margin-top:18px}
+.leftcol{min-width:0;display:flex;flex-direction:column}
+.rightcol{position:sticky;top:16px;display:flex;flex-direction:column;align-items:center;min-width:0}
+.prev-label{text-align:center;color:var(--mut2);font-size:15px;margin-bottom:6px}
+/* workflow cards */
+.wcard{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:22px;margin:0;box-shadow:var(--shadow)}
+.whead{display:flex;align-items:center;gap:12px}
+.whead .ic{width:48px;height:48px;border-radius:14px;background:#e8f1ff;display:grid;place-items:center;color:var(--blue);flex-shrink:0;border:0}
+.whead h3{font-size:17px;font-weight:600;letter-spacing:-.01em}
+.whead .expand{color:#555;cursor:pointer;border:1px solid var(--line);background:#fff;font-size:16px;border-radius:10px;width:34px;height:34px;display:grid;place-items:center}
+.inner{border:1px solid #ececec;border-radius:16px;padding:18px;margin-top:14px;background:#fff}
+.inner.sel-blue{border:1.5px solid var(--blue);box-shadow:0 0 0 3px rgba(22,125,255,.08)}
+.opt{border:1px solid #e9e9e9;border-radius:14px;padding:16px 18px;cursor:pointer;transition:border .15s,background .15s;background:#fff}
+.opt.sel{border:1.5px solid var(--blue);background:#fff}
+.opt.dim{opacity:.75}
+.orow{display:flex;align-items:center;gap:10px;font-weight:600;font-size:14.5px}
+.radio{width:20px;height:20px;border-radius:50%;border:2px solid #cfcfcf;display:inline-grid;place-items:center;flex-shrink:0;background:#fff}
+.radio.on{border-color:var(--blue)}
+.radio.on::after{content:'';width:10px;height:10px;border-radius:50%;background:var(--blue)}
+.info{color:#9aa0a6;font-size:14px}
+.linklike{color:var(--blue);font-size:13.5px;font-weight:500;cursor:pointer}
+.connector{display:flex;justify-content:center;padding:10px 0;color:#c2c2c2;font-size:22px;line-height:1}
+.hint{color:#6b7280;font-size:13.5px;margin:12px 0 0 30px}
+.tinput{width:100%;border:1px solid #e2e2e2;border-radius:10px;padding:12px 14px;margin-top:10px;font-size:13.5px;font-family:inherit;outline:none;background:#fff}
+.tinput:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(22,125,255,.12)}
+.chipsbox{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.sug{background:#eef3f8;border:0;border-radius:99px;padding:7px 16px;font-size:12.5px;cursor:pointer;font-family:inherit;color:#44515f}
+.sug:hover{background:#e2eaf3}
+.sug.used{background:#e8f1ff;color:var(--blue);font-weight:700}
+.kchip{display:inline-flex;align-items:center;gap:6px;background:#eef3f8;border-radius:8px;padding:7px 6px 7px 12px;font-size:12.5px;font-weight:500}
+.kchip button{border:0;background:none;cursor:pointer;font-size:14px;color:#555;padding:0 6px 0 0}
+.seg{display:flex;background:#f1f4f8;border-radius:12px;padding:4px;gap:4px;margin-top:12px}
+.seg button{flex:1;border:0;background:none;border-radius:9px;padding:9px 6px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;color:#666;display:flex;align-items:center;justify-content:center;gap:6px}
+.seg button.on{background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.12);color:#111}
+.maxtag{background:#7c3aed;color:#fff;font-size:10px;font-weight:800;border-radius:6px;padding:3px 8px;letter-spacing:.02em}
+.protag{background:var(--orange);color:#fff;font-size:10.5px;font-weight:800;border-radius:7px;padding:4px 9px;letter-spacing:.02em}
+.desc{font-size:13.5px;color:var(--mut);margin-top:12px;line-height:1.65}
+.reply-row{display:flex;gap:8px;margin-top:10px}
+.reply-row input{flex:1;border:1px solid #e2e2e2;border-radius:10px;padding:12px 14px;font-size:13.5px;font-family:inherit;outline:none;min-width:0}
+.reply-row input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(22,125,255,.12)}
+.del{border:1px solid #f3d2d2;background:#fff;color:#e5484d;border-radius:10px;width:44px;cursor:pointer;flex-shrink:0;font-size:16px}
+.addline{width:100%;border:1px solid #e2e2e2;background:#fff;border-radius:10px;padding:12px;margin-top:10px;font-size:13.5px;font-weight:600;color:#222;cursor:pointer;font-family:inherit}
+.addline:hover{border-color:#bcd8f5;background:#f6faff}
+/* toggle */
+.tgl{margin-left:auto;width:42px;height:24px;border-radius:99px;background:var(--blue);border:0;cursor:pointer;position:relative;flex-shrink:0;transition:background .2s}
+.tgl i{position:absolute;top:3px;right:3px;width:18px;height:18px;background:#fff;border-radius:50%;transition:right .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.tgl.off{background:#d7d7d7}.tgl.off i{right:21px}
+.setrow{border:1px solid #e9e9e9;border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;background:#fff;margin-top:12px}
+.msgbox{width:100%;border:1px solid #e2e2e2;border-radius:10px;padding:12px 14px;margin-top:12px;font-size:13.5px;font-family:inherit;outline:none;min-height:110px;resize:vertical;line-height:1.6;background:#fff}
+.msgbox:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(22,125,255,.12)}
+.toolbar{display:flex;gap:10px;color:#888;font-size:15px;margin-top:8px}
+/* posts */
+.postgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:14px}
+.post{border:2px solid #e6e6e6;border-radius:14px;overflow:hidden;cursor:pointer;position:relative;background:#111;min-height:150px}
+.post.sel{border-color:var(--blue);box-shadow:0 0 0 3px rgba(22,125,255,.15)}
+.post .thumb{height:118px;position:relative;overflow:hidden;display:flex;align-items:flex-end}
+.post .thumb .tt{position:relative;z-index:2;color:#fff;font-size:9px;font-weight:800;line-height:1.35;padding:8px;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.post .meta{display:flex;gap:8px;background:#0d0d0d;color:#fff;font-size:11px;padding:7px 9px;font-weight:600}
+.post .tick{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:50%;background:var(--blue);color:#fff;display:none;place-items:center;font-size:13px;font-weight:800;z-index:3}
+.post.sel .tick{display:grid}
+.showall{width:100%;margin-top:12px;border:1px solid #e6e6e6;background:#fff;border-radius:12px;padding:13px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;color:#222}
+.nextbtn{background:var(--blue);color:#fff;border:0;border-radius:12px;padding:12px 30px;font-size:14.5px;font-weight:600;cursor:pointer;font-family:inherit;box-shadow:0 12px 26px rgba(22,125,255,.35)}
+.nextbtn.ghost{background:#fff;color:#222;border:1px solid #e2e2e2;box-shadow:none}
+/* links */
+.linkcard{border:1px solid #e2e2e2;border-radius:10px;padding:12px 14px;margin-top:10px;display:flex;align-items:center;gap:10px;font-size:13.5px}
+.linkcard b{display:block;font-size:13.5px}.linkcard small{color:var(--blue);font-size:12px;word-break:break-all}
+.linkcard .acts{margin-left:auto;display:flex;gap:6px}
+.linkcard .acts button{border:1px solid #e2e2e2;background:#fff;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+/* PHONE — persistent frame, light Instagram home UI */
+.phone{background:#101418;border-radius:48px;padding:11px;width:340px;box-shadow:0 30px 70px rgba(30,80,160,.18),0 0 0 1px #2a2a2e;display:flex;flex-direction:column;flex-shrink:0;overflow:hidden}
+.screen{background:#fff;border-radius:38px;overflow:hidden;display:flex;flex-direction:column;height:640px;position:relative;color:#111}
+.status{display:flex;justify-content:space-between;align-items:center;padding:14px 24px 2px;font-size:13px;font-weight:600;color:#111}
+.igtop{display:flex;align-items:center;padding:8px 14px 2px}
+.igtop .logo{font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:22px;font-weight:600;letter-spacing:-.01em}
+.igtop .ric{margin-left:auto;display:flex;gap:14px;align-items:center;color:#111}
+.stories{display:flex;gap:12px;padding:8px 14px 4px;overflow:hidden}
+.story{text-align:center;font-size:9.5px;color:#444;flex-shrink:0;width:58px}
+.story i{display:block;width:54px;height:54px;border-radius:50%;padding:2.5px;background:conic-gradient(from 40deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5);margin:0 auto 3px}
+.story i span{display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:#e8ecf1;border:2.5px solid #fff;font-size:11px;font-weight:700;color:#666;overflow:hidden}
+.acct{display:flex;align-items:center;gap:10px;padding:8px 14px}
+.acct img,.acct .av{width:32px;height:32px;border-radius:50%;object-fit:cover;flex-shrink:0}
+.acct b{font-size:13px}
+.acct .dots{margin-left:auto;color:#111;font-weight:800;letter-spacing:2px}
+.postimg{height:250px;position:relative;overflow:hidden;background:#0b2b26;flex-shrink:0}
+.igact{display:flex;gap:14px;padding:10px 14px 2px;align-items:center;color:#111}
+.igact svg{cursor:pointer}
+.igact .sv{margin-left:auto}
+.cap{padding:6px 14px;font-size:12.5px;line-height:1.5;color:#111}
+.cap .vc{color:#8e8e93;margin-top:4px;cursor:pointer;font-size:12px}
+.cap .dt{color:#a8a8a8;margin-top:4px;font-size:10.5px;text-transform:uppercase}
+.bnav{display:flex;justify-content:space-around;padding:12px 6px 18px;border-top:1px solid #efefef;color:#111;margin-top:auto;background:#fff}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:62%;background:#fff;border-radius:22px 22px 0 0;display:flex;flex-direction:column;z-index:5;box-shadow:0 -12px 40px rgba(0,0,0,.18);border-top:1px solid #eee;color:#111}
+.sheet .grab{width:40px;height:4px;border-radius:99px;background:#dbdbdb;margin:10px auto 4px}
+.sheet h5{text-align:center;font-size:14px;padding:4px 0 10px;border-bottom:1px solid #efefef;color:#111}
+.citems{flex:1;min-height:0;overflow-y:auto;padding:8px 14px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d4d4d4 transparent}
+.crow{display:flex;gap:10px;padding:10px 0;font-size:12.5px;align-items:flex-start;color:#111}
+.crow .av{width:32px;height:32px;border-radius:50%;flex-shrink:0;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff}
+.crow .cb{line-height:1.45}.crow .cb small{color:#8e8e93}
+.crow .cb .rply{color:#8e8e93;font-size:11.5px;margin-top:4px}
+.crow .hrt{margin-left:auto;color:#888;align-self:center}
+.cinput{display:flex;gap:8px;padding:10px 12px 18px;border-top:1px solid #efefef;align-items:center;color:#8e8e93;font-size:12.5px;background:#fff}
+/* DM — light */
+.dmhead{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #efefef;background:#fff;color:#111}
+.dmhead .av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0}
+.dmhead b{font-size:13.5px;display:block;color:#111}.dmhead small{color:#8e8e93;font-size:11.5px}
+.dmlog{flex:1;min-height:0;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:8px;background:#fff;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d4d4d4 transparent}
+.cbub{max-width:88%;padding:11px 13px;border-radius:18px;font-size:12.8px;line-height:1.55}
+.cbub.bot{background:#efefef;color:#111;align-self:flex-start;border-bottom-left-radius:6px;white-space:pre-wrap}
+.cbub.me{background:#7c3aed;color:#fff;align-self:flex-end;border-bottom-right-radius:6px;display:flex;align-items:center;gap:8px}
+.cbub.me .mav{width:22px;height:22px;border-radius:50%;font-size:9px;display:grid;place-items:center;background:rgba(255,255,255,.25);font-weight:700;flex-shrink:0}
+.cbub .inbtn{display:block;background:#e8f1ff;border-radius:10px;text-align:center;padding:10px;margin-top:10px;font-size:12.5px;font-weight:700;cursor:pointer;color:var(--blue);border:0;width:100%;font-family:inherit}
+.cbub .inbtn:hover{background:#d9e8ff}
+.cbub .lbtn{display:block;background:#e8f1ff;border-radius:10px;text-align:center;padding:10px;margin-top:8px;font-size:12.5px;font-weight:700;color:var(--blue);text-decoration:none}
+.dminput{margin:0 12px 16px;border:1px solid #e2e2e2;border-radius:99px;padding:11px 16px;color:#999;font-size:12.5px;background:#fff}
+.pv-switch{display:flex;gap:6px;margin-top:12px;background:#ececec;border-radius:99px;padding:3px}
+.pv-switch button{border:0;background:none;border-radius:99px;padding:7px 16px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;color:#666}
+.pv-switch button.on{background:#fff;color:#111;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.resetlink{margin-top:8px;border:0;background:none;color:#999;font-size:12px;cursor:pointer;font-family:inherit;text-decoration:underline}
+/* info popups (click to show, hide on mouse-leave) */
+.infowrap{position:relative;display:inline-flex;align-items:center}
+.info{color:#9aa0a6;font-size:14px;cursor:pointer;border:0;background:none;font-family:inherit;padding:0}
+.infopop{position:absolute;left:50%;top:calc(100% + 10px);transform:translateX(-50%);width:250px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 44px rgba(20,50,110,.16);padding:12px 14px;font-size:12.5px;font-weight:400;line-height:1.6;color:#333;z-index:60;text-align:left}
+.infopop::before{content:'';position:absolute;top:-6px;left:50%;width:12px;height:12px;background:#fff;border-left:1px solid var(--line);border-top:1px solid var(--line);transform:translateX(-50%) rotate(45deg)}
+/* delivery-mode dropdown */
+.dlvwrap{position:relative;margin-left:auto}
+.expand{color:#999;cursor:pointer;border:1px solid var(--line);background:#fff;font-size:16px;border-radius:10px;width:34px;height:34px;display:grid;place-items:center}
+.dlvmenu{position:absolute;right:0;top:42px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 44px rgba(20,50,110,.18);padding:6px;z-index:70;min-width:260px}
+.dlvmenu button{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;border:0;background:none;border-radius:9px;font-size:13.5px;font-weight:500;color:#222;cursor:pointer;font-family:inherit;text-align:left}
+.dlvmenu button:hover{background:#f4f7fb}
+.dlvmenu button .dtick{margin-left:auto;font-weight:800;color:#111;visibility:hidden}
+.dlvmenu button.on .dtick{visibility:visible}
+.dlvmenu button.on{background:#f6faff}
+/* message composer with chips + toolbar */
+.msgwrap{border:1px solid #e2e2e2;border-radius:10px;margin-top:12px;background:#fff;overflow:hidden}
+.msgwrap:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px rgba(22,125,255,.12)}
+.msgbox.bare{border:0;box-shadow:none;margin:0;border-radius:0}
+.msgbox.bare:focus{border:0;box-shadow:none}
+.chiprow{display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px 0}
+.chiprow:empty{display:none}
+.upill{display:inline-flex;align-items:center;gap:6px;background:#e8f1ff;color:var(--blue);border-radius:8px;padding:5px 6px 5px 10px;font-size:12.5px;font-weight:600}
+.upill button{border:0;background:none;color:var(--blue);cursor:pointer;font-size:13px;padding:0 4px 0 0}
+.imgthumb{position:relative;width:64px;height:64px;border-radius:10px;overflow:hidden;flex-shrink:0;border:1px solid #e2e2e2}
+.imgthumb button{position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:11px;cursor:pointer;line-height:1}
+.mtoolbar{display:flex;gap:4px;padding:6px 8px 8px;align-items:center}
+.mtoolbar button{border:0;background:none;color:#6b7280;font-size:16px;cursor:pointer;border-radius:8px;width:32px;height:32px;display:grid;place-items:center;font-family:inherit}
+.mtoolbar button:hover{background:#f1f4f8;color:var(--blue)}
+/* gallery picker */
+.galgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.galpick{border:2px solid #e6e6e6;border-radius:12px;overflow:hidden;cursor:pointer;position:relative;height:110px}
+.galpick.sel{border-color:var(--blue);box-shadow:0 0 0 3px rgba(22,125,255,.15)}
+.galpick .gtick{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:var(--blue);color:#fff;display:none;place-items:center;font-size:12px;font-weight:800}
+.galpick.sel .gtick{display:grid}
+/* opening-DM explainer + visual */
+.infobox{background:#f0f7ff;border:1px solid #d9e9ff;border-radius:12px;padding:14px 16px;font-size:13.5px;line-height:1.65;color:#1c5cb0;margin-top:16px;display:flex;gap:10px}
+.featrow{display:flex;gap:12px;align-items:flex-start;margin-top:14px}
+.featrow .fic{width:38px;height:38px;flex-shrink:0;border-radius:11px;background:#f1f4f8;display:grid;place-items:center;color:#44515f}
+.dmvis{background:#f4f4f6;padding:28px 22px;display:flex;flex-direction:column;gap:12px;justify-content:center}
+.vbub{max-width:95%;padding:10px 13px;border-radius:14px;font-size:12.5px;line-height:1.5}
+.vbub.bot{background:#26262b;color:#fff;align-self:flex-start;border-bottom-left-radius:5px}
+.vbub.me{background:#7c3aed;color:#fff;align-self:flex-start;border-bottom-left-radius:5px;display:inline-block}
+.vbub .vbtn{display:block;background:#3a3a3e;border-radius:8px;text-align:center;padding:8px;margin-top:8px;font-size:12px;color:#fff}
+.vtime{align-self:center;font-size:11.5px;color:#888}
+/* modals */
+.modal{position:fixed;inset:0;background:rgba(15,20,18,.55);backdrop-filter:blur(4px);display:none;place-items:center;z-index:200;padding:20px}
+.modal.open{display:grid}
+.mbox{background:#fff;border-radius:20px;max-width:620px;width:100%;padding:0;max-height:86vh;overflow:hidden;display:flex;flex-direction:column;color:#111;position:relative}
+.mbox .mhead{display:flex;justify-content:space-between;align-items:center;padding:20px 24px;border-bottom:1px solid #eee}
+.mbox .mhead h3{font-size:17px}
+.mbox .mhead button{border:0;background:none;font-size:20px;cursor:pointer;color:#555}
+.mbox .mbody{padding:20px 24px;overflow:auto}
+.mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.mfoot{display:flex;justify-content:flex-end;gap:10px;padding:16px 24px;border-top:1px solid #eee}
+.mfoot .c{border:1px solid var(--line);border-radius:10px;padding:11px 22px;font-weight:600;cursor:pointer;font-family:inherit;background:#fff}
+.mfoot .s{background:var(--blue);border:0;color:#fff;border-radius:12px;padding:11px 22px;font-weight:600;cursor:pointer;font-family:inherit;box-shadow:0 12px 26px rgba(22,125,255,.35)}
+.flabel{font-size:13.5px;font-weight:600;margin:14px 0 8px}
+.fsug{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.prosplit{display:grid;grid-template-columns:1fr 1fr;min-height:480px}
+.prosplit .l{padding:32px 28px}
+.prosplit .r{background:#f4f4f6;padding:28px 22px;display:flex;flex-direction:column;gap:14px;justify-content:center}
+.profeat{background:#ffa502;color:#fff;font-size:11px;font-weight:800;border-radius:7px;padding:4px 10px;display:inline-block}
+.warn{display:none;background:#fdf3e3;border:1px solid #f5d9a8;color:#8a5a00;border-radius:12px;padding:12px 14px;font-size:13px;margin-top:12px;line-height:1.55}
+.warn.show{display:block}
+.toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%) translateY(80px);background:#101814;color:#fff;border-radius:14px;padding:14px 24px;font-size:14px;transition:transform .35s;z-index:300;max-width:90vw}
+.toast.show{transform:translateX(-50%) translateY(0)}
+.hidden{display:none !important}
+.summary{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.sum{border:1px solid #eee;border-radius:12px;padding:12px 14px;font-size:12.5px}
+.sum b{display:block;font-size:12px;color:#666;margin-bottom:4px;font-weight:600}
+@media(max-width:1150px){.builder{grid-template-columns:1fr}.rightcol{position:static}.postgrid{grid-template-columns:1fr 1fr}}
+@media(max-width:820px){.app{grid-template-columns:1fr}.side{display:none}.mgrid{grid-template-columns:1fr 1fr}.prosplit{grid-template-columns:1fr}.summary{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="side">
+<div class="brand"><span class="trimark"><i></i><span class="tr"><i></i><i></i></span></span> AutoFlow</div>
+<a class="snav" href="dashboard.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg> Home</a>
+<a class="snav active" href="automations.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg> Automations</a>
+<div class="snav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 5h16v11H8l-4 4z"/></svg> Inbox <span class="cnt">12</span></div>
+<div class="snav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-4 4 3 3-2 4 3"/></svg> Content</div>
+<div class="snav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l2 5 5 .5-3.8 3.4 1 5.1-4.2-2.6-4.2 2.6 1-5.1L5 8.5 10 8z"/></svg> AI Studio</div>
+<div class="sdiv"></div>
+<div class="snav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20v-6M10 20V6M16 20v-9M22 20V8"/></svg> Analytics</div>
+<div class="snav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5c2.6.5 4.5 2.2 4.5 4.5"/></svg> Contacts</div>
+<div class="sdiv"></div>
+<div class="snav bot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg> Settings</div>
+<div class="snav bot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8"/><circle cx="12" cy="17" r=".5" fill="currentColor"/></svg> Help</div>
+<div class="upcard"><b>Upgrade to Pro</b><p>Unlock more automations and advanced analytics.</p><button onclick="location.href='index.html#pricing'">Upgrade now</button></div>
+</aside>
+<main class="main">
+<div class="topbar"><label class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg> <input placeholder="Search anything..."><kbd>⌘ K</kbd></label><span class="top-right"><button class="bell"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2.5h-15z"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><i></i></button><span class="uavatar">O</span><span class="uname">Omkar ⌄</span></span></div>
+<div class="crumbs">Automations &nbsp; › &nbsp; <b>Comment → DM</b></div>
+<div class="bh"><div><span class="eyepill">AUTOMATION BUILDER</span><h1 style="margin-top:16px">Create Comment <span>→ DM automation</span></h1><p>Configure each step on the left — the live Instagram preview on the right updates instantly.</p></div><span class="topact"><button class="btn-ghost" id="draftBtn">Save Draft</button><button class="btn-go" id="goBtn">Go Live</button></span></div>
+
+<div class="builder">
+<div class="leftcol" id="leftcol">
+
+<!-- STEP 1 -->
+<div class="wcard" id="card1">
+<div class="whead"><span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 5h16v11H8l-4 4z"/><circle cx="9" cy="10" r="1" fill="currentColor"/><circle cx="13" cy="10" r="1" fill="currentColor"/><circle cx="17" cy="10" r="1" fill="currentColor" stroke="none"/></svg></span><h3>When someone comments on...</h3></div>
+<div class="inner"><b style="font-size:14px;font-weight:600">Select a post</b><div class="postgrid" id="postGrid"></div><button class="showall" id="showAllBtn">Show all posts</button></div>
+</div>
+<div class="connector">↓</div>
+
+<!-- STEP 2 -->
+<div class="wcard" id="card2">
+<div class="whead"><span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></span><h3>And this comment has...</h3></div>
+<div class="inner sel-blue" id="specBox">
+<div class="orow" id="specRow" style="cursor:pointer"><span class="radio on" id="rSpec"></span><span>A specific word or words</span><span class="infowrap" id="kwInfoWrap"><button class="info" id="kwInfoBtn" aria-label="keyword info">ⓘ</button><span class="infopop hidden" id="kwInfoPop">Lowercase and uppercase are treated as the same. For example – "LINK", "Link" and "link" are the same keyword.</span></span></div>
+<div class="hint" style="margin-left:0">Press enter to add a keyword</div>
+<input class="tinput" id="kwIn" placeholder="Example: Link, Price, Ebook" autocomplete="off">
+<div class="chipsbox" id="kwChosen"></div>
+<div class="chipsbox" id="kwPills" style="margin-top:10px"></div>
+</div>
+<div class="opt" id="anyBox" style="margin-top:12px"><div class="orow"><span class="radio" id="rAny"></span><span>Any word</span></div></div>
+</div>
+<div class="connector">↓</div>
+
+<!-- STEP 3 -->
+<div class="wcard" id="card3">
+<div class="whead"><span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><rect x="7" y="7" width="10" height="10" rx="5"/></svg></span><h3>They will get...</h3><div class="dlvwrap"><button class="expand" title="Delivery options" id="replyModeBtn" aria-label="delivery options"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v5M12 8l-2.5-2.5M12 8l2.5-2.5"/><path d="M7 8l-4 4 4 4"/><path d="M17 8l4 4-4 4"/><path d="M3 12h6M15 12h6"/></svg></button><div class="dlvmenu hidden" id="dlvMenu"><button data-m="both" id="dlvBoth"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v5a4 4 0 0 0 4 4h6"/><path d="M14 10l3 3-3 3"/><path d="M17 20v-3"/></svg>Comment Replies &amp; DMs<span class="dtick">✓</span></button><button data-m="replies" id="dlvReplies"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="1.8" stroke-linecap="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>Comment Replies only<span class="dtick">✓</span></button></div></div></div>
+<div class="inner" id="replyInner">
+<div class="orow"><span style="font-weight:700">Comment replies</span><button class="tgl" id="replyTgl" aria-label="toggle replies"><i></i></button></div>
+<div id="replyCfg">
+<div class="seg"><button class="on" id="segCustom">⌨&nbsp; Custom Replies</button><button id="segAI">✦&nbsp; AI Replies &nbsp;<span class="maxtag">MAX</span></button></div>
+<div id="customPane">
+<p class="desc">Add reply variations. One will be picked at random each time someone comments.</p>
+<div class="warn" id="repWarn">⚠ &nbsp; Instagram may flag accounts that use the same replies repeatedly. Add at least 1 more to stay safe.</div>
+<div id="replyVars"></div>
+<button class="addline" id="addReplyBtn">＋ &nbsp; Add a reply</button>
+</div>
+<div id="aiPane" class="hidden">
+<p class="desc">AI writes a unique on-brand reply for every comment. Review the style controls — generation runs at send-time.</p>
+<div class="flabel">Reply tone</div>
+<div class="fsug" id="toneRow"><button class="sug used">Friendly</button><button class="sug">Playful</button><button class="sug">Professional</button><button class="sug">Bold</button></div>
+<div class="flabel">Instructions for AI (optional)</div>
+<input class="tinput" id="aiInstr" placeholder="e.g. Keep it short, thank them, point to DMs" style="margin-top:0">
+<div class="warn show" style="display:block">AI Replies needs MAX plan for live generation. Preview shows a sample style reply.</div>
+</div>
+</div>
+</div>
+</div>
+<div class="connector" id="conn34">↓</div>
+
+<!-- STEP 4 -->
+<div class="wcard" id="card4">
+<div class="whead"><span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/></svg></span><h3>They will optionally get...</h3></div>
+<div class="setrow"><span>Opening DM</span><span class="info">ⓘ</span><span class="linklike" id="whatsThis">What's this?</span><button class="tgl off" id="openTgl" aria-label="opening dm"><i></i></button></div>
+<div class="inner hidden" id="openCfg">
+<textarea class="msgbox" id="openText"></textarea>
+<div class="toolbar"><span>@</span></div>
+<div class="flabel">Button label</div>
+<input class="tinput" id="openBtn" style="margin-top:0" value="Send me the link">
+</div>
+<div class="setrow"><span>A DM asking to follow you</span><span class="infowrap" id="folInfoWrap"><button class="info" id="folInfoBtn" aria-label="follow request info">ⓘ</button><span class="infopop hidden" id="folInfoPop">This message is only sent to people who don't follow you yet.</span></span><span style="margin-left:auto"></span><span class="protag">PRO</span><button class="tgl off" id="folTgl" aria-label="follow request"><i></i></button></div>
+<div class="inner hidden" id="folCfg">
+<div class="flabel" style="margin-top:0">Follow-request message</div>
+<textarea class="msgbox" id="folText" style="margin-top:0"></textarea>
+</div>
+</div>
+<div class="connector" id="conn45">↓</div>
+
+<!-- STEP 5 -->
+<div class="wcard" id="card5">
+<div class="whead"><span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/></svg></span><h3>And then, they will get...</h3></div>
+<div class="inner"><b style="font-size:14px">A DM with a link</b>
+<div class="msgwrap"><div class="chiprow" id="finChips"></div><textarea class="msgbox bare" id="finText"></textarea><div class="mtoolbar"><button id="finAt" title="Insert username">@</button><button id="finImgBtn" title="Add image"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-4 4 3 3-2 4 3"/></svg></button></div></div>
+<div id="linkList"></div>
+<button class="addline" id="addLinkBtn">＋ &nbsp; Add a link</button>
+</div>
+</div>
+<div class="connector" id="conn5f" style="flex-direction:column;align-items:center;gap:8px"><span>↓</span><button class="addline" id="followBtn2" style="max-width:260px;color:#999;border-style:dashed">＋ &nbsp; Follow Up Message</button></div>
+</div>
+
+<!-- RIGHT : persistent preview -->
+<div class="rightcol">
+<div class="prev-label">Preview</div>
+<div class="phone" id="phoneFrame"><div class="screen" id="phoneScreen"></div></div>
+<div class="pv-switch"><button class="on" id="pvPost">Post</button><button id="pvDM">DM</button></div>
+<button class="resetlink" id="replayBtn">↺ Replay DM interaction</button>
+</div>
+</div>
+</main>
+</div>
+
+<!-- All posts modal -->
+<div class="modal" id="postModal"><div class="mbox"><div class="mhead"><h3>All posts</h3><button id="mClose">×</button></div><div class="mbody"><div class="mgrid" id="postGridM"></div></div><div class="mfoot"><button class="c" id="mCancel">Cancel</button><button class="s" id="mSelect">Select post</button></div></div></div>
+<!-- Add link modal -->
+<div class="modal" id="linkModal"><div class="mbox" style="max-width:520px"><div class="mhead"><h3>Add Link</h3><button id="lClose">×</button></div><div class="mbody">
+<div class="flabel" style="margin-top:0">Link label</div>
+<input class="tinput" id="linkLabel" placeholder="e.g. Get Link, Open Link, Shop Now, etc." style="margin-top:0">
+<div class="fsug" id="linkSugs"><button class="sug">Get Link</button><button class="sug">Open Link</button><button class="sug">Shop Now</button><button class="sug">Download</button><button class="sug">Learn More</button><button class="sug">Grab It Here</button><button class="sug">Tap to Open</button><button class="sug">View Offer</button></div>
+<div class="flabel">Link URL</div>
+<input class="tinput" id="linkURL" placeholder="https://example.com" style="margin-top:0">
+<p class="desc hidden" id="linkErr" style="color:#d33"></p>
+</div><div class="mfoot"><button class="c" id="lCancel">Cancel</button><button class="s" id="lAdd" style="opacity:.6">Add</button></div></div></div>
+<!-- Opening DM explainer -->
+<div class="modal" id="openDmModal"><div class="mbox" style="max-width:760px"><div class="prosplit"><div class="l"><h2 style="font-size:28px;letter-spacing:-.02em">What is an Opening DM?</h2><p style="font-size:13.5px;color:#5b6b7f;line-height:1.65;margin-top:12px">An Opening DM is a special first message that unlocks a 24-hour messaging window when your recipient clicks or engages with it.</p><div class="infobox"><span style="color:#167dff;font-size:16px">ⓘ</span><span>Think of it like knocking before entering. The Opening DM is the knock – once they answer, the door is open for you, for the next 24 hours.</span></div><div style="font-weight:700;margin-top:22px">Opening DM allows you to:</div><div class="featrow"><span class="fic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span><b>Send follow-up messages</b><br><small style="color:#6b7a8d;font-size:12.5px">Schedule follow-up messages or reminders to your recipients who missed your link the first time.</small></span></div></div><div class="dmvis"><div class="vbub bot">Opening DM<span class="vbtn">Start</span></div><div><span class="av" style="width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:700;color:#fff;background:linear-gradient(135deg,#e8915a,#7c3aed);vertical-align:middle">E</span> <span class="vbub me">Start</span></div><div class="vbub bot">A DM with your link<span class="vbtn">Your Link</span></div><div class="vtime">◷ After 12 hours</div><div class="vbub bot">Follow up message to re-engage and build trust.</div></div></div><button id="openDmClose" style="position:absolute;top:14px;right:18px;border:1px solid #e2e2e2;background:#fff;border-radius:9px;width:32px;height:32px;font-size:16px;cursor:pointer;color:#555">×</button></div></div>
+<!-- Follow-up PRO upsell -->
+<div class="modal" id="followModal"><div class="mbox" style="max-width:760px"><div class="prosplit"><div class="l"><span class="profeat">👑 PRO FEATURE</span><h2 style="font-size:28px;margin:12px 0;letter-spacing:-.02em">Send follow ups and reminders</h2><p style="font-size:13.5px;color:#555;line-height:1.65">Re-engage your audience with automated follow-up messages and reminders.</p><p style="font-size:13.5px;color:#555;line-height:1.65;margin-top:10px">If someone doesn't tap your link, Pro sends a gentle reminder to keep them interested and boost clicks.</p><div style="margin-top:22px;font-weight:700">Get more with LinkPush Pro</div><div style="margin-top:12px;display:flex;flex-direction:column;gap:12px;font-size:13px;color:#444"><span style="display:flex;gap:10px"><span class="fic" style="width:34px;height:34px;flex-shrink:0;border-radius:10px;background:#f1f4f8;display:grid;place-items:center">◷</span><span><b>Send Reminders</b><br><small style="color:#777">Re-engage leads who haven't clicked your link yet.</small></span></span><span style="display:flex;gap:10px"><span class="fic" style="width:34px;height:34px;flex-shrink:0;border-radius:10px;background:#f1f4f8;display:grid;place-items:center">✈</span><span><b>Send Unlimited Automated DMs</b><br><small style="color:#777">Forget about limits, send as many DMs as you want.</small></span></span><span style="display:flex;gap:10px"><span class="fic" style="width:34px;height:34px;flex-shrink:0;border-radius:10px;background:#f1f4f8;display:grid;place-items:center">👥</span><span><b>Grow your followers</b><br><small style="color:#777">Gate your link behind a follow to grow your audience.</small></span></span></div><button class="btn-go" style="width:100%;margin-top:20px;padding:13px" onclick="toast('Pro trial started ✔')">Try Pro for ₹299</button><p style="text-align:center;font-size:12px;color:#888;margin-top:8px">₹299 for first month, ₹499/month afterwards</p></div><div class="dmvis"><div class="vbub bot">Here's the link you asked for! Enjoy ✨<span class="vbtn">Open Link</span></div><div><span class="av" style="width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:700;color:#fff;background:linear-gradient(135deg,#e8915a,#7c3aed);vertical-align:middle">E</span> <span class="vbub me">Thank you I'll take a look :)</span></div><div class="vtime">◷ After 30 mins</div><div class="vbub bot">Hey! Just checking in, did you get a chance to check out the link? 👀</div></div></div><button id="followClose" style="position:absolute;top:14px;right:18px;border:1px solid #e2e2e2;background:#fff;border-radius:9px;width:32px;height:32px;font-size:16px;cursor:pointer;color:#555">×</button></div></div>
+<!-- Image gallery picker -->
+<div class="modal" id="galModal"><div class="mbox" style="max-width:520px"><div class="mhead"><h3>Choose an image</h3><button id="galClose">×</button></div><div class="mbody"><div class="galgrid" id="galGrid"></div><p class="desc">Selected images are attached to your follow-up DM.</p></div><div class="mfoot"><button class="c" id="galCancel">Cancel</button><button class="s" id="galAdd">Add image</button></div></div></div>
+<!-- PRO modal -->
+<div class="modal" id="proModal"><div class="mbox" style="max-width:720px"><div class="prosplit"><div class="l"><span class="profeat">👑 PRO FEATURE</span><h2 style="font-size:28px;margin:12px 0;letter-spacing:-.02em">Grow your followers</h2><p style="font-size:13.5px;color:#555;line-height:1.65">Automatically detect if someone isn't following you and send a personalized request to follow.</p><p style="font-size:13.5px;color:#555;line-height:1.65;margin-top:10px">Once they follow, instantly share exclusive content or offers reserved for your followers!</p><div style="margin-top:26px;font-weight:700">Get more with LinkPush Pro</div><div style="margin-top:12px;display:flex;flex-direction:column;gap:12px;font-size:13px;color:#444"><span>✈ &nbsp;<b>Send Unlimited Automated DMs</b><br><small style="color:#777">Forget about limits, send as many DMs as you want.</small></span><span>◷ &nbsp;<b>Send Reminders</b><br><small style="color:#777">Re-engage leads who haven't clicked your link yet.</small></span><span>👥 &nbsp;<b>Grow your followers</b><br><small style="color:#777">Gate your link behind a follow to grow your audience.</small></span></div><button class="btn-go" style="width:100%;margin-top:20px;padding:13px" onclick="toast('Pro trial started ✔')">Try Pro for ₹299</button><p style="text-align:center;font-size:12px;color:#888;margin-top:8px">₹299 for first month, ₹499/month afterwards</p></div><div class="r"><div class="cbub me" style="font-size:12px">I want the link!</div><div class="cbub bot" style="font-size:12px">Thank you for your interest! 💖<br><br>This exclusive link is for followers only, please follow and it'll send it right away! ✨</div><div style="font-size:12px;color:#666">🟤 <b>jasonray</b> started following you. <small>1m</small></div><div class="cbub bot" style="font-size:12px">Perfect! Here's your link 👇<span class="lbtn">Open Link</span></div></div></div><button id="proClose" style="position:absolute;top:14px;right:18px;border:0;background:none;font-size:20px;cursor:pointer">×</button></div></div>
+
+<div class="toast" id="toast"></div>
+<script>
+/* ---------- single coherent state ---------- */
+var S={
+ postId:'p1', kwMode:'specific', keywords:['Price'], delivery:'both',
+ replyOn:true, replyMode:'custom',
+ replies:[{id:'r1',t:'Check your DMs! 📩'},{id:'r2',t:'Great! Check your messages ✨'},{id:'r3',t:'Sent :)'}],
+ openOn:false, openText:'Hey! Thanks for reaching out, I appreciate your interest 😊\n\nTap the button below and I\'ll send you the link in just a sec ✨', openBtn:'Send me the link',
+ folOn:false, folText:'Thank you for your interest! 💖\n\nThis exclusive link is for followers only, please follow and it\'ll send it right away! ✨',
+ finText:'Hey! Here\'s the link you requested ✨', finMentions:[], finImgs:[],
+ links:[], dmClicked:true, pvOverride:'auto', aiTone:'Friendly', aiInstr:'',
+ stage:'card1', sheetForce:false
+};
+var POSTS=[
+ {id:'p1',title:'THIS AI MODEL CAN HANDLE 12 MILLION TOKENS',likes:'2',com:'0',g:'linear-gradient(135deg,#062a30,#0b4a44 55%,#03181c)',tag:'SUBQ · AI BREAKTHROUGH'},
+ {id:'p2',title:'THIS AI MODEL CAN HANDLE 12 MILLION TOKENS',likes:'1',com:'0',g:'linear-gradient(135deg,#0a2540,#123f6d 60%,#050f1e)',tag:'SUBQ · AI BREAKTHROUGH'},
+ {id:'p3',title:'Uber is cutting around 3,300 jobs — roughly 10% of its global workforce',likes:'1',com:'0',g:'linear-gradient(135deg,#2a2a2e,#55555c)',tag:'Uber'},
+ {id:'p4',title:'The comeback nobody saw coming.',likes:'3',com:'3',g:'linear-gradient(135deg,#050507,#1a1a22)',tag:'PHILIPS'},
+ {id:'p5',title:'Consistency compounds. Keep posting daily.',likes:'1.1K',com:'73',g:'linear-gradient(135deg,#e8915a,#7c3aed)',tag:'GROWTH'},
+ {id:'p6',title:'My AI tools for 10x productivity.',likes:'892',com:'56',g:'linear-gradient(135deg,#3a3a42,#8a8a96)',tag:'AI TOOLS'}
+];
+var SUGS=['Link','Price','Info','Drop','Details','Ebook','Free'];
+var modalSel='p1', uid=100;
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function nl2br(s){return esc(s).replace(/\n/g,'<br>')}
+function postById(id){for(var i=0;i<POSTS.length;i++)if(POSTS[i].id===id)return POSTS[i];return POSTS[0]}
+function toast(t){var e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(function(){e.classList.remove('show')},2400)}
+function trigWord(){if(S.kwMode==='any')return 'anything';return S.keywords.length?S.keywords[S.keywords.length-1]:'Link'}
+function creatorReply(){if(!S.replyOn)return '';if(S.replyMode==='ai')return (S.aiInstr?('Noted! '):'')+'Got it — check your DMs! ✨';var v=S.replies.map(function(r){return r.t}).filter(function(t){return t.trim()});return v.length?v[0]:''}
+
+/* ---------- left renders ---------- */
+function thumbInner(p){return '<div class="thumb" style="background:'+p.g+'"><span style="position:absolute;top:8px;left:8px;right:8px;z-index:2;color:#7ef0d4;font-size:8px;font-weight:800;letter-spacing:.06em">'+esc(p.tag)+'</span><span class="tt">'+esc(p.title)+'</span><span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 40%,rgba(0,0,0,.75))"></span></div>'}
+function postCard(p,sel){return '<div class="post'+(sel?' sel':'')+'" data-id="'+p.id+'">'+thumbInner(p)+'<div class="meta"><span>♥ '+p.likes+'</span><span>💬 '+p.com+'</span></div><span class="tick">✓</span></div>'}
+function renderPosts(){
+ $('postGrid').innerHTML=POSTS.slice(0,4).map(function(p){return postCard(p,p.id===S.postId)}).join('');
+ $('postGridM').innerHTML=POSTS.map(function(p){return postCard(p,p.id===modalSel)}).join('');
+ document.querySelectorAll('#postGrid .post').forEach(function(el){el.onclick=function(){S.postId=el.dataset.id;renderPosts();renderPhone();renderSummary()}});
+ document.querySelectorAll('#postGridM .post').forEach(function(el){el.onclick=function(){modalSel=el.dataset.id;document.querySelectorAll('#postGridM .post').forEach(function(x){x.classList.toggle('sel',x.dataset.id===modalSel)})}});
+}
+function renderKW(){
+ var box=$('specBox'),any=$('anyBox');
+ var spec=S.kwMode==='specific';
+ $('rSpec').classList.toggle('on',spec);$('rAny').classList.toggle('on',!spec);
+ box.classList.toggle('sel-blue',spec);box.classList.toggle('dim',!spec);
+ $('kwIn').disabled=!spec;
+ $('kwChosen').innerHTML=S.keywords.map(function(w,i){return '<span class="kchip">'+esc(w)+' <button data-i="'+i+'" aria-label="remove">×</button></span>'}).join('');
+ document.querySelectorAll('#kwChosen button').forEach(function(b){b.onclick=function(e){e.stopPropagation();S.keywords.splice(+b.dataset.i,1);renderKW();renderPhone();renderSummary()}});
+ $('kwPills').innerHTML=SUGS.filter(function(s){return true}).map(function(s){var u=S.keywords.indexOf(s)>-1;return '<button class="sug'+(u?' used':'')+'">'+s+'</button>'}).join('');
+ document.querySelectorAll('#kwPills .sug').forEach(function(b){b.onclick=function(e){e.stopPropagation();if(S.kwMode!=='specific')setKwMode('specific');var w=b.textContent;if(S.keywords.indexOf(w)<0&&w){S.keywords.push(w);renderKW();renderPhone();renderSummary()}}});
+}
+function setKwMode(m){S.kwMode=m;renderKW();renderPhone();renderSummary()}
+function renderReplies(){
+ var t=$('replyTgl');t.classList.toggle('off',!S.replyOn);
+ $('replyCfg').style.display=S.replyOn?'block':'none';
+ $('segCustom').classList.toggle('on',S.replyMode==='custom');
+ $('segAI').classList.toggle('on',S.replyMode==='ai');
+ $('customPane').classList.toggle('hidden',S.replyMode!=='custom');
+ $('aiPane').classList.toggle('hidden',S.replyMode!=='ai');
+ var box=$('replyVars');box.innerHTML='';
+ S.replies.forEach(function(r){
+  var row=document.createElement('div');row.className='reply-row';
+  var inp=document.createElement('input');inp.value=r.t;inp.placeholder='e.g. Thanks! Check your inbox! 💌';
+  inp.oninput=function(){r.t=inp.value;renderPhone();renderSummary()};
+  row.appendChild(inp);
+  if(S.replies.length>1){var d=document.createElement('button');d.className='del';d.textContent='🗑';d.title='Delete reply';d.onclick=function(){S.replies=S.replies.filter(function(x){return x.id!==r.id});renderReplies();renderPhone();renderSummary()};row.appendChild(d)}
+  box.appendChild(row);
+ });
+ $('repWarn').classList.toggle('show',S.replies.length<=1);
+}
+function renderOpen(){
+ $('openTgl').classList.toggle('off',!S.openOn);
+ $('openCfg').classList.toggle('hidden',!S.openOn);
+ if(document.activeElement!==$('openText'))$('openText').value=S.openText;
+ if(document.activeElement!==$('openBtn'))$('openBtn').value=S.openBtn;
+ $('folTgl').classList.toggle('off',!S.folOn);
+ $('folCfg').classList.toggle('hidden',!S.folOn);
+ if(document.activeElement!==$('folText'))$('folText').value=S.folText;
+ if(document.activeElement!==$('finText'))$('finText').value=S.finText;
+ var ll=$('linkList');ll.innerHTML=S.links.map(function(l){return '<div class="linkcard"><span>🔗</span><span><b>'+esc(l.label)+'</b><small>'+esc(l.url)+'</small></span><span class="acts"><button data-e="'+l.id+'">Edit</button><button data-d="'+l.id+'">Remove</button></span></div>'}).join('');
+ document.querySelectorAll('#linkList [data-d]').forEach(function(b){b.onclick=function(){S.links=S.links.filter(function(x){return x.id!==b.dataset.d});renderOpen();renderPhone();renderSummary()}});
+ document.querySelectorAll('#linkList [data-e]').forEach(function(b){b.onclick=function(){var l=S.links.filter(function(x){return x.id===b.dataset.e})[0];if(!l)return;$('linkLabel').value=l.label;$('linkURL').value=l.url;$('linkModal').dataset.edit=l.id;$('linkModal').classList.add('open')}});
+}
+function renderSummary(){
+ var ok=S.keywords.length||S.kwMode==='any';
+ $('goBtn').disabled=!ok;
+}
+
+/* ---------- persistent phone: outer frame NEVER remounts ---------- */
+/* stage-aware: step1 = post only, step2+ = post+comments, step4/5 with Opening ON = DM */
+function dmView(){if(S.pvOverride==='post')return false;if(S.delivery==='replies')return false;if(S.pvOverride==='dm')return true;return S.openOn&&(S.stage==='card4'||S.stage==='card5')}
+function sheetVisible(){if(dmView())return false;if(S.pvOverride==='dm')return false;if(S.stage==='card1'&&!S.sheetForce)return false;return true}
+var ICO={heart:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.8"><path d="M12 20s-7-4.5-9-9c-1.2-2.7.5-6 3.5-6 2 0 3.5 1.2 5.5 3.5 2-2.3 3.5-3.5 5.5-3.5 3 0 4.7 3.3 3.5 6-2 4.5-9 9-9 9z"/></svg>',com:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.8"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>',send:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.8"><path d="M3 11l18-7-7 18-2.5-8z"/></svg>',save:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.8"><path d="M6 3h12v18l-6-4-6 4z"/></svg>'};
+function storiesHTML(){return '<div class="stories"><span class="story"><i><span style="background:#dfe5ec">🙂</span></i>your story</span><span class="story"><i><span style="background:linear-gradient(135deg,#e8915a,#d62976)">R</span></i>riya</span><span class="story"><i><span style="background:linear-gradient(135deg,#4f5bd5,#962fbf)">D</span></i>dan</span><span class="story"><i><span style="background:linear-gradient(135deg,#29b6ff,#167dff)">J</span></i>jay</span></div>'}
+function renderPhone(){
+ var sc=$('phoneScreen');var p=postById(S.postId);
+ var w=trigWord(),cr=creatorReply();
+ $('pvPost').classList.toggle('on',!dmView());$('pvDM').classList.toggle('on',dmView());
+ if(!dmView()){
+  var comments='<div class="crow"><span class="av" style="background:linear-gradient(135deg,#e8915a,#7c3aed)">E</span><span class="cb"><b>ellie.brown</b> <small>just now</small><br>'+(S.kwMode==='any'?esc('Love this! 😍'):esc(w))+'<div class="rply">Reply</div></span><span class="hrt">♡</span></div>';
+  if(cr)comments+='<div class="crow" style="margin-left:26px"><span class="av" style="background:#111">◍</span><span class="cb"><b>the_new_ai_era</b> <small>just now</small><br>'+esc(cr)+'<div class="rply">Reply</div></span><span class="hrt">♡</span></div>';
+  var sheet=sheetVisible()?'<div class="sheet"><span class="grab"></span><h5>Comments</h5><div class="citems">'+comments+'</div><div class="cinput"><span class="av" style="width:26px;height:26px;background:#111;font-size:9px">◍</span> Add a comment...</div></div>':'';
+  sc.innerHTML=
+  '<div class="status"><span>17:17</span><span style="font-size:11px">📶 📡 ▰</span></div>'+
+  '<div class="igtop"><span class="logo">Instagram</span><span class="ric"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.8"><path d="M12 20s-7-4.5-9-9c-1.2-2.7.5-6 3.5-6 2 0 3.5 1.2 5.5 3.5 2-2.3 3.5-3.5 5.5-3.5 3 0 4.7 3.3 3.5 6-2 4.5-9 9-9 9z"/></svg><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.8"><path d="M4 5h16v11H8l-4 4z"/></svg></span></div>'+
+  storiesHTML()+
+  '<div class="acct"><span class="av" style="background:#111;display:grid;place-items:center;font-size:10px;color:#fff">◍</span><b>the_new_ai_era</b><span class="dots">•••</span></div>'+
+  '<div class="postimg" style="background:'+p.g+'"><span style="position:absolute;top:10px;left:12px;color:#7ef0d4;font-size:9px;font-weight:800;letter-spacing:.06em">'+esc(p.tag)+'</span><div style="position:absolute;bottom:14px;left:14px;right:14px;color:#fff;font-weight:800;font-size:17px;line-height:1.25;text-shadow:0 2px 8px rgba(0,0,0,.6)">'+esc(p.title)+'</div></div>'+
+  '<div class="igact"><span id="pvLike">'+ICO.heart+'</span><span id="pvCom">'+ICO.com+'</span><span>'+ICO.send+'</span><span class="sv">'+ICO.save+'</span></div>'+
+  '<div class="cap"><b>'+p.likes+' Likes</b><br><b>the_new_ai_era</b> '+esc(p.title.slice(0,44))+'...<div class="vc" id="pvVc">View all comments</div><div class="dt">September 3, 2026</div></div>'+
+  '<div class="bnav"><span>⌂</span><span>⌕</span><span>⊞</span><span>♡</span><span>◯</span></div>'+sheet;
+  var open=function(){S.sheetForce=true;S.pvOverride='auto';renderPhone()};
+  var vc=$('pvVc');if(vc)vc.onclick=open;
+  var pc=$('pvCom');if(pc)pc.onclick=open;
+ }else{
+  var log='';
+  log+='<div class="cbub bot">'+nl2br(S.openText)+'<button class="inbtn" id="pvBtn">'+esc(S.openBtn)+'</button></div>';
+   if(S.dmClicked){
+    log+='<div class="cbub me"><span class="mav">E</span>'+esc(S.openBtn)+'</div>';
+    if(S.folOn)log+='<div class="cbub bot">'+nl2br(S.folText)+'</div>';
+    log+='<div class="cbub bot">'+(S.finImgs.length?S.finImgs.map(function(im){return '<span style="display:block;height:90px;border-radius:10px;margin-bottom:8px;background:'+im.g+'"></span>'}).join(''):'')+(S.finMentions.length?S.finMentions.map(function(){return '<span style="display:inline-block;background:#e8f1ff;color:#167dff;border-radius:7px;padding:2px 9px;font-size:12px;font-weight:700;margin:0 4px 4px 0">Username</span>'}).join(''):'')+nl2br(S.finText)+(S.links.length?S.links.map(function(l){return '<a class="lbtn" href="'+esc(l.url)+'" target="_blank" onclick="event.stopPropagation()">'+esc(l.label)+'</a>'}).join(''):'')+'</div>';
+   }
+  sc.innerHTML=
+  '<div class="status"><span>17:17</span><span style="font-size:11px">📶 📡 ▰</span></div>'+
+  '<div class="dmhead"><span id="dmBack" style="cursor:pointer;color:#111;font-size:20px">‹</span><span class="av" style="background:linear-gradient(135deg,#e8915a,#7c3aed)">E</span><span><b>ellie.brown</b><small>Ellie Brown · Active now</small></span></div>'+
+  '<div class="dmlog" id="dmLog">'+log+'</div>'+
+  '<div class="dminput">Message...</div>';
+  var b=$('pvBtn');if(b)b.onclick=function(e){e.stopPropagation();S.dmClicked=true;renderPhone();var l=$('dmLog');if(l)l.scrollTop=l.scrollHeight};
+  var bk=$('dmBack');if(bk)bk.onclick=function(){S.pvOverride='post';renderPhone()};
+  var l2=$('dmLog');if(l2)l2.scrollTop=l2.scrollHeight;
+ }
+}
+
+/* ---------- delivery mode: replies+DMs vs replies-only ---------- */
+function renderDelivery(){
+ var both=S.delivery==='both';
+ $('dlvBoth').classList.toggle('on',both);
+ $('dlvReplies').classList.toggle('on',!both);
+ ['conn34','card4','conn45','card5','conn5f'].forEach(function(id){var el=$(id);if(el)el.classList.toggle('hidden',!both)});
+ if(!both)S.pvOverride='auto';
+ renderPhone();
+}
+/* ---------- follow-up composer chips + gallery ---------- */
+var GAL=[{g:'linear-gradient(135deg,#062a30,#0b4a44 55%,#03181c)'},{g:'linear-gradient(135deg,#0a2540,#123f6d 60%,#050f1e)'},{g:'linear-gradient(135deg,#2a2a2e,#55555c)'},{g:'linear-gradient(135deg,#050507,#1a1a22)'},{g:'linear-gradient(135deg,#e8915a,#7c3aed)'},{g:'linear-gradient(135deg,#3a3a42,#8a8a96)'}];
+var galSel=0;
+function renderFinChips(){
+ var box=$('finChips');if(!box)return;
+ box.innerHTML=S.finMentions.map(function(m){return '<span class="upill">Username<button data-m="'+m.id+'">×</button></span>'}).join('')
+ +S.finImgs.map(function(im){return '<span class="imgthumb" style="background:'+im.g+'"><button data-g="'+im.id+'">×</button></span>'}).join('');
+ box.querySelectorAll('[data-m]').forEach(function(b){b.onclick=function(){S.finMentions=S.finMentions.filter(function(x){return x.id!==b.dataset.m});renderFinChips();renderPhone()}});
+ box.querySelectorAll('[data-g]').forEach(function(b){b.onclick=function(){S.finImgs=S.finImgs.filter(function(x){return x.id!==b.dataset.g});renderFinChips();renderPhone()}});
+}
+function renderGal(){
+ $('galGrid').innerHTML=GAL.map(function(g,i){return '<div class="galpick'+(i===galSel?' sel':'')+'" data-i="'+i+'"><div style="width:100%;height:100%;background:'+g.g+'"></div><span class="gtick">✓</span></div>'}).join('');
+ document.querySelectorAll('#galGrid .galpick').forEach(function(el){el.onclick=function(){galSel=+el.dataset.i;renderGal()}});
+}
+/* ---------- info popups ---------- */
+function wireInfo(wrapId,btnId,popId){
+ var w=$(wrapId),b=$(btnId),p=$(popId);if(!w||!b||!p)return;
+ b.onclick=function(e){e.stopPropagation();p.classList.toggle('hidden')};
+ p.addEventListener('click',function(e){e.stopPropagation()});
+ w.addEventListener('mouseleave',function(){p.classList.add('hidden')});
+ document.addEventListener('click',function(){p.classList.add('hidden')});
+}
+
+/* ---------- events ---------- */
+$('showAllBtn').onclick=function(){modalSel=S.postId;renderPosts();$('postModal').classList.add('open')};
+$('mClose').onclick=$('mCancel').onclick=function(){$('postModal').classList.remove('open')};
+$('mSelect').onclick=function(){S.postId=modalSel;$('postModal').classList.remove('open');renderPosts();renderPhone();renderSummary();toast('Post selected ✔')};
+$('postModal').addEventListener('click',function(e){if(e.target===this)this.classList.remove('open')});
+$('specRow').onclick=function(){setKwMode('specific')};
+$('anyBox').onclick=function(){setKwMode('any')};
+$('kwIn').addEventListener('keydown',function(e){if(e.key==='Enter'){var v=this.value.trim();if(!v)return;if(S.kwMode!=='specific')setKwMode('specific');if(S.keywords.indexOf(v)<0){S.keywords.push(v);this.value='';renderKW();renderPhone();renderSummary()}}});
+$('kwIn').addEventListener('input',function(){if(this.value.trim()){/* live typing hint in phone */}});
+$('replyTgl').onclick=function(){S.replyOn=!S.replyOn;renderReplies();renderPhone();renderSummary()};
+$('segCustom').onclick=function(){S.replyMode='custom';renderReplies();renderPhone();renderSummary()};
+$('segAI').onclick=function(){S.replyMode='ai';renderReplies();renderPhone();renderSummary()};
+$('replyModeBtn').onclick=function(e){e.stopPropagation();$('dlvMenu').classList.toggle('hidden')};
+document.addEventListener('click',function(e){var m=$('dlvMenu');if(m&&!m.classList.contains('hidden')&&!e.target.closest('.dlvwrap'))m.classList.add('hidden')});
+$('dlvBoth').onclick=function(){S.delivery='both';$('dlvMenu').classList.add('hidden');renderDelivery();toast('Comment Replies & DMs active ✔')};
+$('dlvReplies').onclick=function(){S.delivery='replies';$('dlvMenu').classList.add('hidden');renderDelivery();toast('Comment replies only — DM steps hidden')};
+wireInfo('kwInfoWrap','kwInfoBtn','kwInfoPop');
+wireInfo('folInfoWrap','folInfoBtn','folInfoPop');
+$('addReplyBtn').onclick=function(){S.replies.push({id:'r'+(++uid),t:''});renderReplies();renderPhone();var ins=document.querySelectorAll('#replyVars input');if(ins.length)ins[ins.length-1].focus()};
+document.querySelectorAll('#toneRow .sug').forEach(function(b){b.onclick=function(){document.querySelectorAll('#toneRow .sug').forEach(function(x){x.classList.remove('used')});b.classList.add('used');S.aiTone=b.textContent;renderPhone();renderSummary()}});
+$('aiInstr').oninput=function(){S.aiInstr=this.value;renderPhone()};
+$('openTgl').onclick=function(){S.openOn=!S.openOn;S.pvOverride='auto';if(S.openOn)S.dmClicked=true;renderOpen();renderPhone();renderSummary()};
+$('folTgl').onclick=function(){if(!S.folOn){$('proModal').classList.add('open');return}S.folOn=false;renderOpen();renderPhone();renderSummary()};
+$('proClose').onclick=function(){$('proModal').classList.remove('open')};
+$('proModal').addEventListener('click',function(e){if(e.target===this)this.classList.remove('open')});
+document.querySelector('#proModal .btn-go').addEventListener('click',function(){$('proModal').classList.remove('open');S.folOn=true;renderOpen();renderPhone();renderSummary()});
+$('openText').oninput=function(){S.openText=this.value;renderPhone()};
+$('openBtn').oninput=function(){S.openBtn=this.value;renderPhone()};
+$('folText').oninput=function(){S.folText=this.value;renderPhone()};
+$('finText').oninput=function(){S.finText=this.value;renderPhone()};
+$('whatsThis').onclick=function(){$('openDmModal').classList.add('open')};
+$('openDmClose').onclick=function(){$('openDmModal').classList.remove('open')};
+$('openDmModal').addEventListener('click',function(e){if(e.target===this)this.classList.remove('open')});
+$('followBtn2').onclick=function(){$('followModal').classList.add('open')};
+$('followClose').onclick=function(){$('followModal').classList.remove('open')};
+$('followModal').addEventListener('click',function(e){if(e.target===this)this.classList.remove('open')});
+document.querySelector('#followModal .btn-go').addEventListener('click',function(){$('followModal').classList.remove('open');toast('Pro trial started ✔')});
+$('finAt').onclick=function(){S.finMentions.push({id:'m'+(++uid)});renderFinChips();renderPhone();$('finText').focus()};
+$('finImgBtn').onclick=function(){galSel=0;renderGal();$('galModal').classList.add('open')};
+$('galClose').onclick=$('galCancel').onclick=function(){$('galModal').classList.remove('open')};
+$('galModal').addEventListener('click',function(e){if(e.target===this)this.classList.remove('open')});
+$('galAdd').onclick=function(){if(S.finImgs.length>=4){toast('Up to 4 images per message');return}S.finImgs.push({id:'g'+(++uid),g:GAL[galSel].g});$('galModal').classList.remove('open');renderFinChips();renderPhone();toast('Image attached ✔')};
+$('pvPost').onclick=function(){S.pvOverride='post';renderPhone()};
+$('pvDM').onclick=function(){if(S.delivery==='replies'){toast('DMs are off — Replies only mode');return}if(!S.openOn)toast('Previewing DM — enable Opening DM to send it live');S.pvOverride='dm';renderPhone()};
+$('replayBtn').onclick=function(){S.dmClicked=false;S.pvOverride='auto';renderPhone();setTimeout(function(){S.dmClicked=true;renderPhone()},600)};
+/* link modal */
+$('addLinkBtn').onclick=function(){delete $('linkModal').dataset.edit;$('linkLabel').value='';$('linkURL').value='';$('linkErr').classList.add('hidden');$('linkModal').classList.add('open')};
+$('lClose').onclick=$('lCancel').onclick=function(){$('linkModal').classList.remove('open')};
+$('linkModal').addEventListener('click',function(e){if(e.target===this)this.classList.remove('open')});
+document.querySelectorAll('#linkSugs .sug').forEach(function(b){b.onclick=function(){$('linkLabel').value=b.textContent;syncLinkBtn()}});
+$('linkLabel').oninput=syncLinkBtn;$('linkURL').oninput=syncLinkBtn;
+function syncLinkBtn(){var ok=$('linkLabel').value.trim()&&/^https?:\/\/.+\..+/.test($('linkURL').value.trim());$('lAdd').style.opacity=ok?'1':'.6'}
+$('lAdd').onclick=function(){
+ var lb=$('linkLabel').value.trim(),ur=$('linkURL').value.trim();
+ if(!lb){$('linkErr').textContent='Please add a link label.';$('linkErr').classList.remove('hidden');return}
+ if(!/^https?:\/\/.+\..+/.test(ur)){$('linkErr').textContent='Please enter a valid URL starting with http(s)://';$('linkErr').classList.remove('hidden');return}
+ var ed=$('linkModal').dataset.edit;
+ if(ed){var l=S.links.filter(function(x){return x.id===ed})[0];if(l){l.label=lb;l.url=ur}}
+ else S.links.push({id:'l'+(++uid),label:lb,url:ur});
+ $('linkModal').classList.remove('open');renderOpen();renderPhone();renderSummary();toast('Link saved ✔');
+};
+function activate(){var p=postById(S.postId);toast('Automation is live on “'+p.title.slice(0,26)+'…” ✔')}
+$('goBtn').onclick=activate;
+$('draftBtn').onclick=function(){toast('Draft saved ✔')};
+
+/* scroll-spy: comments sheet opens only from step 2 onward */
+(function(){
+ var ids=['card1','card2','card3','card4','card5'];
+ if(!('IntersectionObserver' in window))return;
+ var io=new IntersectionObserver(function(es){
+  es.forEach(function(e){
+   if(e.isIntersecting&&e.intersectionRatio>0.25){if(S.stage!==e.target.id){S.stage=e.target.id;S.pvOverride='auto';renderPhone()}}
+  });
+ },{root:null,threshold:[0.25]});
+ ids.forEach(function(id){var el=$(id);if(el)io.observe(el)});
+})();
+
+/* init */
+renderPosts();renderKW();renderReplies();renderOpen();renderSummary();renderDelivery();renderFinChips();renderPhone();
+</script>
+</body>
+</html>
