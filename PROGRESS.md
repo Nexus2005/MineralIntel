@@ -168,6 +168,11 @@ $ pg_indexes on documents (8): documents_pkey, ix_documents_content_hash, ix_doc
     ix_documents_normalized_title, ix_documents_patent_number,
     ix_documents_publication_date, ix_documents_search_vector (GIN),
     uq_documents_source_record
+
+$ GET /api/v1/health    -> {"status":"ok","env":"development"}
+$ GET /api/v1/health/db -> {"status":"ok","database":"mineralintel",
+                            "server_version":"15.19 (Debian 15.19-1.pgdg13+2)"}
+$ curl.exe /api/v1/health/db -> identical payload (verified via both clients)
 ```
 
 ### Decisions
