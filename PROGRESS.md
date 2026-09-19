@@ -54,7 +54,25 @@ $ curl.exe -s http://127.0.0.1:8000/api/v1/health -> {"status":"ok","env":"devel
 
 $ python -c "import app.main" (run from C:\) -> IMPORT OK -> MineralIntel API 0.1.0
 $ pip list -> mineralintel-backend 0.1.0  <project folder>   (editable install works)
+
+$ backend\.venv\Scripts\python.exe scripts\verify_environment.py
+[ok] python 3.11.9 (...\backend\.venv\Scripts\python.exe)
+[ok] platform Windows 10 (AMD64)
+[ok] packages {'fastapi': '0.141.1', 'pydantic': '2.13.5', 'pydantic_settings': '2.15.0',
+               'sqlalchemy': '2.0.54', 'alembic': '1.20.0', 'httpx': '0.28.1'}
+[ok] app_env = development
+[ok] database_url = pos***el (present)
+[ok] openalex_api_key = (not set)      <-- warning raised
+[ok] llm_api_key = (not set)           <-- warning raised
+[ok] TCP localhost:5432 accepting connections
+[fail] authentication failed: FATAL: password authentication failed for user "mineralintel"
+       ^ expected: the role/database do not exist yet. This is the Phase 1 blocker.
+      HTTP 200 (auth: none)   X-RateLimit-Limit = 1000   X-RateLimit-Remaining = 779
+[ok] OpenAlex India + 'lithium extraction' matches: 513
 ```
+
+Proven that `.env` resolution is cwd-independent (repo-root `.env` loaded while cwd was
+`backend/`): `app_env = marker-test`, `cors_origins = http://localhost:9999`.
 
 ### Decisions
 - **Repo root = the project folder itself**, so `git init` here does not add files to the
@@ -65,6 +83,14 @@ $ pip list -> mineralintel-backend 0.1.0  <project folder>   (editable install w
   58.0.0 (2021-era), below the PEP 660 threshold. Declaring the build backend resolves it.
 - **Docker Postgres maps to host port 5433**, not 5432, because native PostgreSQL 18 owns
   5432 on this machine and `docker compose up` would fail to bind.
+- **`.env` is resolved by absolute path**, not by bare filename. With `env_file=".env"`,
+  pydantic-settings looks in the process working directory, so `uvicorn` launched from
+  `backend/` would silently ignore the repo-root `.env` — a silent-configuration failure that
+  is very hard to debug. Verified fixed: the repo-root `.env` is now loaded while cwd is
+  `backend/`.
+- **`scripts/verify_environment.py` is the standard pre-phase check.** It reports runtime,
+  config (secrets masked as present/absent), PostgreSQL reachability/authentication, and live
+  OpenAlex quota headers. Run it at the start of every phase and paste the output.
 - **OpenAlex now requires a free API key.** The `mailto=` "polite pool" was retired in
   February 2026; `mailto` is ignored. Unauthenticated quota is only $0.01/day (≈100 filtered
   list calls), so `OPENALEX_API_KEY` must be set before real ingestion. Connector must handle
