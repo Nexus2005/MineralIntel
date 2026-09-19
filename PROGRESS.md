@@ -83,9 +83,28 @@ Reconstructed abstracts (2213/1579 chars) prove the inverted-index rebuild works
 live data; the null-abstract record proves the missing-data path is honest.
 
 ### Not yet done (next)
-- Real (non-dry-run) ingestion into Supabase + idempotency re-run proof.
-- Search / documents / sources API endpoints (Phase 6 pull-forward) so the UI has data.
 - Frontend dashboard design pass per the user's login.html/builder.html quality bar.
+- Entity extraction & linking (Phase 5), evidence graph (Phase 8).
+
+### Phase 2b — read APIs + idempotency fix (verified same session)
+- **Real ingestion into Supabase:** first run `created=25`, identical re-run
+  `created=0 unchanged=25` — idempotency proven on the live DB.
+- **Bug found by the database:** `ingestion_jobs.idempotency_key` was a plain UNIQUE
+  constraint, so a legitimate re-run crashed with `UniqueViolation`. The constraint
+  blocked re-runs after completion instead of only blocking concurrent duplicates.
+  Fixed with migration `f50651d0d474`: plain constraint dropped, replaced by a
+  **partial unique index** on `status IN ('queued','running')` so at most one active
+  job per key exists while completed jobs never block re-runs. `alembic check` clean.
+- **Read APIs added** (`app/api/v1/records.py` + `app/repositories/search.py`):
+  `/api/v1/search` (websearch_to_tsquery FTS + rank, filters: type/source/year,
+  constrained sort keys, pagination), `/api/v1/documents/{id}` (full provenance),
+  `/api/v1/sources` (per-source doc counts + last job), `/api/v1/metrics`
+  (DB-backed counts incl. by-type/by-year; missing dates disclosed separately).
+- **Verified live** against the 25 real OpenAlex records: `q=lithium` → 22 results
+  with `ts_rank` ordering and `sort=date_desc`; document detail returned DOI,
+  1667-char reconstructed abstract, source_url, full raw upstream metadata.
+- Tests: `83 passed, 2 warnings in 170.58s` (full suite, against Supabase);
+  `test_records_api.py` → `8 passed in 43.20s`.
 
 ---
 
