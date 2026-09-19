@@ -28,27 +28,34 @@ PROGRESS.md  persistent phase log - the project's memory
 
 ## Local setup (Windows PowerShell)
 
-### 1. Database
+### 1. Database (verified working path)
 
-A native **PostgreSQL 18** server is already installed and running on port **5432**
-(service `postgresql-x64-18`). Create the project role and database once:
+```powershell
+docker compose up -d db
+docker compose ps
+# mineralintel-db   ...   Up (healthy)   0.0.0.0:5433->5432/tcp
+```
+
+Host port **5433** is deliberate: a native PostgreSQL 18 service already owns 5432 on this
+machine, so mapping to 5432 would fail to bind. Data persists in the named volume
+`criticalminerals_pgdata`, and the container can be recreated at any time without data loss.
+
+Create the env file (it is gitignored - never commit it):
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+# DATABASE_URL=postgresql+psycopg://mineralintel:mineralintel@127.0.0.1:5433/mineralintel
+```
+
+Alternative: to use the already-installed native **PostgreSQL 18** on port 5432 instead,
+create the role and database once and put that password in `DATABASE_URL`:
 
 ```powershell
 # You will be prompted for the postgres superuser password you set at install time.
 psql -U postgres -c "CREATE ROLE mineralintel LOGIN PASSWORD 'choose-a-password';"
 psql -U postgres -c "CREATE DATABASE mineralintel OWNER mineralintel;"
 ```
-
-Then copy the example env file and put that same password into `DATABASE_URL`:
-
-```powershell
-Copy-Item .env.example .env
-notepad .env    # edit DATABASE_URL only; never commit .env
-```
-
-If you prefer Docker instead, `docker compose up -d db` starts PostgreSQL 15 on host port
-**5433** (chosen so it cannot collide with the native server on 5432); use the commented
-`DATABASE_URL` in `.env.example`.
 
 ### 2. Backend
 
@@ -59,11 +66,17 @@ python -m venv .venv
 .venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
 
-Verify:
+Apply the schema, then verify both endpoints:
 
 ```powershell
+.venv\Scripts\python.exe -m alembic upgrade head
+.venv\Scripts\python.exe -m alembic check
+# -> No new upgrade operations detected.
+
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 # -> {"status":"ok","env":"development"}
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/health/db
+# -> {"status":"ok","database":"mineralintel","server_version":"15.19"}
 ```
 
 Tests:

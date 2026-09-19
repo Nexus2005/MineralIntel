@@ -79,7 +79,21 @@ Verified on this machine — see `docs/DATA_SOURCES.md` for source evidence.
 - **Abstracts are frequently absent** and delivered as an inverted index → always null-check
   and reconstruct; never assume searchable abstract text.
 - **Full text is unavailable** for closed records → cite source URLs, store no body text.
-- Docker daemon is not currently running; native PostgreSQL 18 on 5432 is the default target.
+- The local dev database is a **Docker PostgreSQL 15 container on host port 5433**
+  (`docker compose up -d db`), verified `Up (healthy)`. Port 5433 is used deliberately: the
+  native PostgreSQL 18 service already owns 5432. Native 18 also works if its superuser
+  password is known.
+- **Supabase direct database connections are impossible from this machine.** The
+  `db.<ref>.supabase.co` host is **IPv6-only** and there is no IPv6 route here
+  (`WinError 10051 network is unreachable`). Use the Supavisor **pooler** over IPv4
+  (username `postgres.<project-ref>`, region copied from the dashboard). Supabase **Storage**
+  *is* reachable over HTTPS and is the chosen object store for captured documents; its secret
+  key is server-side only and must never reach the browser.
+- **Every `create_engine` sets `connect_timeout=10`.** A host that silently drops packets
+  otherwise hangs the process inside psycopg's `select()` rather than failing fast — this was
+  observed, and diagnosed with `faulthandler.dump_traceback_later`.
+- **Full-text search is a stored generated column** (`search_vector ... GENERATED ALWAYS AS
+  to_tsvector(...) STORED`) plus a GIN index, so PostgreSQL maintains it with no trigger code.
 - Windows PowerShell **5.1**: bash heredocs (`<<'EOF'`) and brace expansion (`{a,b}`) are
   syntax errors. File creation must use the editor/`Set-Content` with an explicit BOM-free
   UTF-8 encoding — `Set-Content -Encoding utf8` writes a **BOM** (`EF BB BF`), which corrupts

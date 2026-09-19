@@ -34,3 +34,4 @@ uv.err
 Thumbs.db
 .vscode/
 .idea/
+*.err

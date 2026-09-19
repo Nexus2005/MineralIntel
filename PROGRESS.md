@@ -19,7 +19,7 @@ repo is deliberately untouched).
 | Node / npm | **v24.13.0** / **11.6.2** (pnpm 10.x and yarn also present) |
 | Git | 2.52.0.windows.1 · identity `Omkar Ahirrao <omkarahirrao2005@gmail.com>` |
 | PostgreSQL | **native 18.1**, service `postgresql-x64-18` **Running**, port **5432** accepting connections, `psql`/`initdb`/`pg_ctl` on PATH |
-| Docker | CLI 29.2.1 present, **daemon NOT running** (Docker Desktop engine not started) |
+| Docker | CLI 29.2.1, engine **running**. Container `mineralintel-db` = PostgreSQL **15.19** on host port **5433** (volume `criticalminerals_pgdata`) — this is the verified local dev database |
 | DeepSeek API key | **absent** from environment — RAG stays an optional/failing-soft layer until provided |
 | Hosting accounts | unknown — must be confirmed before Phase 12 |
 | PowerShell execution policy | CurrentUser = `RemoteSigned` |
@@ -123,9 +123,95 @@ document against the real database.
 ---
 
 ## Phase 1 — Database foundation
-**Status: not started** (blocked on `DATABASE_URL` credentials).
 
-## Phase 2 — First verified connector (OpenAlex)
-**Status: not started** (blocked on `OPENALEX_API_KEY`).
-Note: rebuild the phase plan around verified facts — OpenAlex changed its auth model after
-most tutorials were written; `docs/DATA_SOURCES.md` holds the confirmed details.
+**Status: complete (verified against a live PostgreSQL server)**
+
+Objective: a migrated schema that enforces provenance, idempotent ingestion and entity
+identity at the database level — plus a real read/write test proving it works.
+
+### Completed
+- Models (9 tables): `sources`, `ingestion_jobs`, `documents`, `document_versions`,
+  `entities`, `document_entities`, `entity_relationships`, `relationship_evidence`,
+  `audit_logs`; all UUID PKs (application-side `uuid4`), timezone-aware timestamps.
+- Session management in `app/core/db.py` (`engine`, `SessionLocal`, `get_session`,
+  `session_scope`) with `pool_pre_ping` and `connect_timeout=10`.
+- `alembic.ini` + `alembic/env.py` + baseline migration
+  `20260919_1336_38abbd64ce98_phase1_baseline.py`.
+- `GET /api/v1/health/db` readiness endpoint that reports failure honestly (HTTP 503 with
+  the real error) instead of faking success.
+- Tests: `app/tests/test_models.py` (offline DDL compilation) and
+  `app/tests/test_integration.py` (real database; auto-skips when none is reachable).
+
+### Verified tests (real output)
+```
+$ .venv\Scripts\python.exe -m pytest -q
+31 passed, 2 warnings in 0.81s
+
+$ .venv\Scripts\python.exe -m alembic current
+38abbd64ce98 (head)
+
+$ .venv\Scripts\python.exe -m alembic check
+No new upgrade operations detected.        <-- migration matches the models exactly
+
+$ .venv\Scripts\python.exe -m alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade  -> 38abbd64ce98, phase1_baseline
+
+$ psql "\dt"  ->  alembic_version, audit_logs, document_entities, document_versions,
+                  documents, entities, entity_relationships, ingestion_jobs,
+                  relationship_evidence, sources        (10 rows)
+
+$ information_schema: documents.search_vector = tsvector, is_generated = ALWAYS
+    generation_expression = to_tsvector('english'::regconfig,
+      ((COALESCE(title,''::text) || ' '::text) || COALESCE(abstract,''::text)))
+
+$ pg_indexes on documents (8): documents_pkey, ix_documents_content_hash, ix_documents_doi,
+    ix_documents_normalized_title, ix_documents_patent_number,
+    ix_documents_publication_date, ix_documents_search_vector (GIN),
+    uq_documents_source_record
+```
+
+### Decisions
+- **Local dev database is the Docker container on host port 5433**, not the native service
+  on 5432. The native PostgreSQL 18 install's superuser password is unknown to us, whereas
+  the container is reproducible from the committed `docker-compose.yml` and persists in the
+  named volume `criticalminerals_pgdata`.
+- **Full-text search is a stored generated column, not a trigger.** `search_vector` is
+  `GENERATED ALWAYS AS (...) STORED` over `title || abstract`, with a GIN index. PostgreSQL
+  maintains it, so there is no trigger code to drift or forget.
+- **Idempotency is enforced by the schema**: `UNIQUE (source_id, source_record_id)` means a
+  re-run ingestion cannot duplicate a record; `UNIQUE (entity_type, normalized_name)` stops
+  "Lithium" and "lithium" becoming two graph nodes.
+- **`NULLS NOT DISTINCT`** (PostgreSQL 15+) is used on `document_entities` and
+  `relationship_evidence` unique constraints. Without it, rows whose `evidence_location` is
+  NULL are each considered distinct and a retried job could insert the same link repeatedly.
+- **`connect_timeout=10` is required**, not cosmetic. While debugging this phase a host that
+  silently dropped packets made Alembic hang indefinitely inside `psycopg`'s `select()`
+  instead of failing fast. Diagnosed with `faulthandler.dump_traceback_later`.
+- **Supabase direct DB connections cannot work from this machine.** `db.<ref>.supabase.co`
+  resolves to **IPv6 only** (`2406:da1c:...`, no A record) and this machine has no IPv6 route
+  (`WinError 10051 network is unreachable`). The confirmed working alternative is the
+  Supavisor **pooler** over IPv4 with username `postgres.<project-ref>`; the correct region
+  must be copied from the dashboard (Connect -> Session pooler), since guessing the region
+  returns `FATAL: (ENOTFOUND) tenant/user ... not found`.
+- **Supabase Storage is available and authenticated** (verified: `GET /storage/v1/bucket`
+  with the secret key -> HTTP 200, zero buckets; `GET /storage/v1/version` -> 1.73.1).
+  Supabase is therefore the project's object-storage layer for later document capture, while
+  PostgreSQL stays local for development. The secret key is server-side only and must never
+  reach the frontend.
+
+### Known issues
+- `frontend/` still not scaffolded (deliberately deferred; backend-first).
+- `OPENALEX_API_KEY` still unset, so Phase 2 real ingestion is capped at the anonymous
+  $0.01/day budget.
+- The Supabase database is not yet wired: blocked on the pooler region/connection string.
+- Docker Desktop must be running for the dev database (it is currently up).
+
+### Next task
+Phase 2 — First verified connector (OpenAlex): `SourceConnector` interface, paginated fetch,
+`429` back-off distinct from `400` (do not retry), inverted-index abstract reconstruction,
+idempotent upsert keyed on the OpenAlex work ID, job rows with counts and `error_log`, a CLI
+entrypoint, and tests against a mocked HTTP layer.
+
+**Note:** the phase plan must be rebuilt around verified facts — OpenAlex replaced the
+`mailto` polite pool with API keys in February 2026, so most tutorials are now wrong.
+`docs/DATA_SOURCES.md` holds the confirmed details.
