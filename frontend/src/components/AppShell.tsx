@@ -1,97 +1,158 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 
-const NAV = [
-  { href: "/", label: "Dashboard", hint: "Overview and health" },
-  { href: "/search", label: "Search records", hint: "Full-text across sources" },
-  { href: "/assistant", label: "AI assistant", hint: "Grounded Q&A with citations" },
-  { href: "/sources", label: "Data sources", hint: "Connectors and ingestion jobs" },
-];
+import { ThemeToggle } from "./ThemeToggle";
+import { BrandMark, NAV_ICONS, SidebarNav, SidebarTagline } from "./shell-parts";
 
 /**
- * Application shell: fixed sidebar + content column.
- * Visual language follows the user's builder.html reference:
- * white sidebar card, soft dot-grid canvas, blue active state, Inter type.
+ * Application shell — left sidebar + top search bar, exactly the mockup frame.
+ * The public landing (/) and login (/login) render without the frame.
  */
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (pathname !== "/" && pathname !== "/login") {
+      let authed = false;
+      try {
+        authed = localStorage.getItem("mi-auth") === "analyst";
+      } catch {
+        authed = false;
+      }
+      if (!authed) router.replace("/login");
+    }
+  }, [pathname, router]);
+
+  // Landing + login render without the shell frame.
+  if (pathname === "/" || pathname === "/login") return <>{children}</>;
+
   const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname.startsWith(href);
+    pathname === href || pathname.startsWith(`${href}/`);
+
+  const submitSearch = (event: React.FormEvent) => {
+    event.preventDefault();
+    const q = query.trim();
+    router.push(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+  };
+
+  const logout = () => {
+    try {
+      localStorage.removeItem("mi-auth");
+      localStorage.removeItem("mi-user");
+    } catch {
+      /* storage unavailable — still route to login */
+    }
+    router.push("/login");
+  };
 
   return (
-    <div className="dotgrid flex min-h-screen">
-      <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 flex-col p-5 lg:flex">
-        <div className="card flex h-full flex-col p-4">
-          <Link href="/" className="mb-6 flex items-center gap-3 px-2 pt-2">
-            <span
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-[15px] font-bold text-white"
-              style={{
-                background:
-                  "linear-gradient(135deg, var(--deep) 0%, var(--blue) 100%)",
-              }}
-            >
-              M
-            </span>
-            <span>
-              <span className="block text-[15px] font-bold leading-tight">
-                MineralIntel
-              </span>
-              <span className="block text-[11px] font-medium muted2">
-                Critical minerals intelligence
-              </span>
-            </span>
-          </Link>
-
-          <nav className="flex flex-col gap-1">
-            {NAV.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`snav ${isActive(item.href) ? "active" : ""}`}
-              >
-                <span className="flex flex-col">
-                  <span>{item.label}</span>
-                  <span className="text-[11px] font-normal muted2">
-                    {item.hint}
-                  </span>
-                </span>
-              </Link>
-            ))}
-          </nav>
-
-          <div className="mt-auto rounded-xl border border-[#eef1f4] bg-[#fafcfe] p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider muted2">
-              Evidence policy
-            </p>
-            <p className="mt-1 text-[11.5px] leading-relaxed muted">
-              Every record links to its original source. AI answers cite only
-              retrieved records — similarity is never treated as a proven
-              relationship.
-            </p>
-          </div>
-        </div>
+    <div className="flex min-h-screen">
+      <aside
+        className="sticky top-0 hidden h-screen w-[228px] shrink-0 flex-col border-r md:flex"
+        style={{ background: "var(--sidebar-bg)", borderColor: "var(--line-soft)" }}
+      >
+        <BrandMark />
+        <SidebarNav />
+        <SidebarTagline />
       </aside>
 
-      <main className="min-w-0 flex-1 p-5 lg:p-8">
-        <div className="mx-auto max-w-6xl">
-          {/* Compact top bar for small screens */}
-          <div className="card mb-5 flex items-center gap-2 overflow-x-auto p-2 lg:hidden">
-            {NAV.map((item) => (
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header
+          className="sticky top-0 z-30 border-b"
+          style={{ background: "var(--topbar-bg)", borderColor: "var(--line-soft)" }}
+        >
+          <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-4 py-3 lg:px-8">
+            <span className="md:hidden">
+              <BrandMark compact />
+            </span>
+            <form onSubmit={submitSearch} className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="relative min-w-0 max-w-[640px] flex-1">
+                <svg
+                  viewBox="0 0 24 24"
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-[16px] w-[16px] -translate-y-1/2 muted2"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="6" />
+                  <path d="m20 20-3.8-3.8" />
+                </svg>
+                <input
+                  className="input !rounded-full !pl-10"
+                  placeholder="Search minerals, technologies, patents, papers, organisations, projects..."
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label="Global search"
+                />
+              </div>
+              <button type="submit" className="btn-primary hidden sm:block">
+                Search
+              </button>
+            </form>
+
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-3">
+              <Link
+                href="/about"
+                className="hidden items-center gap-1.5 text-[13px] font-medium muted lg:flex"
+              >
+                <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M9.5 9.3a2.5 2.5 0 1 1 3.4 2.4c-.8.3-.9 1-.9 1.8m0 2.7v.1" />
+                </svg>
+                Help
+              </Link>
+              <Link
+                href="/alerts"
+                className="relative rounded-full p-2 muted hover:bg-[var(--accent-soft)]"
+                aria-label="Notifications"
+              >
+                <svg viewBox="0 0 24 24" className="h-[19px] w-[19px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2.5h-15L6 16ZM10 21a2 2 0 0 0 4 0" />
+                </svg>
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--red)]" />
+              </Link>
+              <ThemeToggle />
+              <button
+                type="button"
+                onClick={logout}
+                className="flex items-center gap-1.5 rounded-full py-1 pl-1 pr-1.5 text-[13px] font-semibold sm:pr-2.5"
+                title="Sign out"
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--green)] text-[13px] font-bold text-white">
+                  A
+                </span>
+                <span className="hidden sm:block">Account</span>
+                <svg viewBox="0 0 24 24" className="hidden h-[14px] w-[14px] muted sm:block" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <nav className="flex gap-1 overflow-x-auto border-t px-3 py-2 md:hidden" style={{ borderColor: "var(--line-soft)" }} aria-label="Sections">
+            {NAV_ICONS.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`snav shrink-0 ${isActive(item.href) ? "active" : ""}`}
+                className={`chip ${isActive(item.href) ? "active" : ""}`}
               >
                 {item.label}
               </Link>
             ))}
-          </div>
+          </nav>
+        </header>
+
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 lg:px-8">
           {children}
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
