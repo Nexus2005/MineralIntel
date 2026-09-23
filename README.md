@@ -59,7 +59,7 @@ backend/     FastAPI + SQLAlchemy + Alembic (Python 3.11)
 frontend/    Next.js 16 + TypeScript + Tailwind v4
 data/        samples/ (dev-only, clearly labelled) and fixtures/ (tests)
 scripts/     operational scripts (environment verifier, pooler-region finder, LLM probe)
-docs/        DATA_SOURCES, API, TESTING, DEPLOYMENT
+docs/        DATA_SOURCES, API, TESTING, DEPLOYMENT, AGENT (Intelligent Layer connection)
 PROGRESS.md  persistent phase log - the project's memory
 ```
 
