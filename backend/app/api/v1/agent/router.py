@@ -1,9 +1,10 @@
-"""Agent proxy: read-and-trigger surface for the standalone Intelligent Layer.
+"""Agent routes: Intelligent Layer proxy + Phase 2 main-platform wizard.
 
-Routes live under ``/api/v1/agent``. Successful responses are the upstream body
-with a top-level ``_via`` marker so the frontend can prove the payload did not
-come from the main platform's database. Failures are honest: unreachable is 503
-with the real transport error; upstream 4xx/5xx preserve the status and message.
+Proxy routes under ``/api/v1/agent`` forward to the Intelligent Layer and stamp
+``_via: intelligent_layer``. Phase 2 retrieve/runs/grouping routes answer from the
+main platform database and JSON pointer files under ``data/runs/``, with
+``_via: main_platform``. Failures stay honest: unreachable is 503 with the real
+transport error; malformed retrieve bodies are 400; unknown run_ids are 404.
 """
 
 from __future__ import annotations
@@ -11,9 +12,12 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
+from app.core.db import get_session as get_db
+from app.services import agent_wizard as wizard
 from app.services import intelligent_layer as il
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -179,3 +183,111 @@ async def agent_errors(
     limit: int = Query(default=50, ge=1, le=200),
 ):
     return await _call(lambda: il.list_ingest_errors(run_id, since, limit))
+
+
+# ---- Phase 2: retrieval, grouping, run store (main platform) ----
+
+
+def _main(body: dict[str, Any], status_code: int = 200) -> Response:
+    if body.get("_via") != "main_platform":
+        body = {**body, "_via": "main_platform"}
+    return _json_response(body, status_code=status_code)
+
+
+@router.post("/retrieve")
+async def agent_retrieve(
+    payload: dict[str, Any] = Body(...),  # noqa: B008
+    session: Session = Depends(get_db),  # noqa: B008
+):
+    try:
+        body = wizard.validate_retrieve_payload(payload)
+    except wizard.RetrieveValidationError as exc:
+        return _json_response(
+            {
+                "error": {
+                    "code": "invalid_retrieve_request",
+                    "message": str(exc),
+                    "detail": str(exc),
+                },
+                "detail": str(exc),
+            },
+            status_code=400,
+        )
+    result = wizard.retrieve_documents(session, body)
+    session.commit()
+    return _main(result)
+
+
+@router.get("/runs")
+def agent_runs(
+    limit: int = Query(default=10, ge=1, le=50),
+):
+    items = wizard.list_runs(limit)
+    return _main({"items": items, "total": len(items), "limit": limit})
+
+
+@router.get("/runs/{run_id}")
+def agent_run_detail(run_id: str, session: Session = Depends(get_db)):  # noqa: B008
+    try:
+        return _main(wizard.get_run_detail(session, run_id))
+    except wizard.RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"run {run_id} not found") from None
+
+
+@router.get("/runs/{run_id}/grouping")
+def agent_run_grouping(run_id: str, session: Session = Depends(get_db)):  # noqa: B008
+    try:
+        return _main(wizard.group_run(session, run_id))
+    except wizard.RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"run {run_id} not found") from None
+
+
+@router.get("/runs/{run_id}/export")
+def agent_run_export(run_id: str, session: Session = Depends(get_db)):  # noqa: B008
+    try:
+        return _main(wizard.export_run(session, run_id))
+    except wizard.RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"run {run_id} not found") from None
+
+
+@router.get("/wizard-config")
+async def agent_wizard_config(session: Session = Depends(get_db)):  # noqa: B008
+    """Which source checkboxes have rows; historical needs the Intelligent Layer."""
+    counts = wizard.document_type_counts(session)
+    sources: list[dict[str, Any]] = []
+    for key in ("paper", "patent", "project", "report", "dataset"):
+        n = int(counts.get(key, 0))
+        sources.append(
+            {
+                "key": key,
+                "label": wizard.SOURCE_LABELS[key],
+                "enabled": n > 0,
+                "document_count": n,
+                "reason": None if n > 0 else "No documents of this type in the platform yet.",
+            }
+        )
+
+    historical_available = False
+    historical_count = 0
+    historical_reason = "See Agent > Patterns for historical evidence."
+    try:
+        patterns = await il.list_patterns(None, 1, 0)
+        total = patterns.get("total") if isinstance(patterns, dict) else None
+        # Patterns only exist after historical ingest; any row implies documents.
+        if total is not None and int(total) > 0:
+            historical_available = True
+            historical_count = int(total)
+            historical_reason = None
+    except il.IntelligentLayerError:
+        historical_reason = "Intelligent Layer unreachable; historical evidence unavailable."
+
+    sources.append(
+        {
+            "key": "historical",
+            "label": wizard.SOURCE_LABELS["historical"],
+            "enabled": historical_available,
+            "document_count": historical_count,
+            "reason": historical_reason,
+        }
+    )
+    return _main({"sources": sources, "no_synthesis_notice": wizard.NO_SYNTHESIS_NOTICE})

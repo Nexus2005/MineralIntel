@@ -25,6 +25,8 @@ dist/
 # ---- Logs / local data ----
 *.log
 data/local/
+data/runs/*
+!data/runs/.gitkeep
 uv.out
 uv.err
 *.out
