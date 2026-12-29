@@ -14,7 +14,7 @@ type State =
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="border-t border-[#eef1f4] py-3 first:border-t-0 first:pt-0">
+    <div className="border-t border-[var(--line-soft)] py-3 first:border-t-0 first:pt-0">
       <p className="text-[11px] font-semibold uppercase tracking-wider muted2">
         {label}
       </p>
@@ -94,7 +94,7 @@ export default function DocumentDetailPage() {
         {doc.abstract ? (
           <p className="mt-4 text-[14px] leading-relaxed muted">{doc.abstract}</p>
         ) : (
-          <p className="mt-4 rounded-xl bg-[#fff8e6] p-3 text-[13px] text-[var(--amber)]">
+          <p className="mt-4 rounded-xl bg-[var(--accent-soft)] p-3 text-[13px] text-[var(--amber)]">
             No abstract was supplied by the source. Metadata and provenance are
             shown below; the full text is available at the original source link.
           </p>
@@ -134,7 +134,7 @@ export default function DocumentDetailPage() {
             </Field>
             <Field label="Patent number">{doc.patent_number ?? "—"}</Field>
             <Field label="Record ID">
-              <code className="rounded bg-[#f4f6f8] px-1.5 py-0.5 text-[12px]">
+              <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5 text-[12px]">
                 {doc.id}
               </code>
             </Field>

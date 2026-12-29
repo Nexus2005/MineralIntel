@@ -35,6 +35,32 @@ from app.services.ingestion.base import (
     SourceConnector,
     TransientSourceError,
 )
+from app.services.ingestion.jobs import guard_active_idempotency_key
+
+
+#: Keys that identify a raw upstream record, in preference order. OpenAlex uses
+#: ``id``, Lens uses ``lens_id``, EPO uses docdb numbers. Without this an error
+#: log entry for a non-OpenAlex record carries ``null`` and cannot be
+#: investigated, which is the opposite of the point of keeping an error log.
+_RECORD_HINT_KEYS = (
+    "id",
+    "lens_id",
+    "paperId",
+    "source_record_id",
+    "doc_number",
+    "doi",
+    "arn",
+    "url",
+)
+
+
+def _record_hint(record: dict[str, Any]) -> str | None:
+    """Best-effort identifier for a raw record, for the job's error log."""
+    for key in _RECORD_HINT_KEYS:
+        value = record.get(key)
+        if value:
+            return str(value)
+    return None
 
 
 @dataclass
@@ -68,6 +94,7 @@ class IngestionRunner:
         *,
         page_size: int = 100,
         max_pages: int | None = None,
+        max_records: int | None = None,
         max_retries: int = 3,
         base_backoff_seconds: float = 1.0,
         sleep=time.sleep,
@@ -76,6 +103,9 @@ class IngestionRunner:
         self.connector = connector
         self.page_size = page_size
         self.max_pages = max_pages
+        #: Hard ceiling on ingested records. Without it a ``--limit 50`` run
+        #: with a 100-record page size would store double what was asked for.
+        self.max_records = max_records
         self.max_retries = max_retries
         self.base_backoff_seconds = base_backoff_seconds
         # Injectable so tests never actually sleep.
@@ -102,6 +132,11 @@ class IngestionRunner:
             started_at=datetime.now(timezone.utc),
             idempotency_key=idempotency_key,
         )
+        # Retire any abandoned run holding this key first, and refuse a genuinely
+        # concurrent duplicate with a readable message. Without this the insert
+        # below violates the partial-unique active-idempotency index and the caller
+        # sees a raw IntegrityError that never mentions the abandoned run.
+        guard_active_idempotency_key(self.session, idempotency_key)
         self.session.add(job)
         self.session.commit()
 
@@ -112,8 +147,19 @@ class IngestionRunner:
         fatal: str | None = None
 
         while True:
+            # The record budget stops the loop and shrinks the final page's
+            # request, so the run never fetches past what the caller asked for.
+            if self.max_records is not None and result.records_fetched >= self.max_records:
+                break
+            remaining = (
+                self.max_records - result.records_fetched
+                if self.max_records is not None
+                else self.page_size
+            )
             try:
-                page = self._fetch_with_retry(cursor=cursor)
+                page = self._fetch_with_retry(
+                    cursor=cursor, limit=min(self.page_size, remaining)
+                )
             except PermanentSourceError as exc:
                 fatal = f"{exc.kind}: {exc}"
                 result.errors.append(
@@ -132,7 +178,11 @@ class IngestionRunner:
 
             result.pages_fetched += 1
 
-            for record in page.records:
+            # A misbehaving (or cached) connector may return more than the
+            # remaining budget; trim so the run never exceeds the caller's ask.
+            budget = self.max_records - result.records_fetched if self.max_records is not None else None
+            records = page.records[:budget] if budget is not None else page.records
+            for record in records:
                 result.records_fetched += 1
                 self._ingest_record(record, source.id, result)
 
@@ -172,7 +222,7 @@ class IngestionRunner:
                 {
                     "stage": "map",
                     "kind": exc.kind,
-                    "source_record_id": record.get("id"),
+                    "source_record_id": _record_hint(record),
                     "message": str(exc)[:300],
                 }
             )
@@ -182,20 +232,21 @@ class IngestionRunner:
                 {
                     "stage": "persist",
                     "kind": type(exc).__name__,
-                    "source_record_id": record.get("id"),
+                    "source_record_id": _record_hint(record),
                     "message": str(exc)[:300],
                 }
             )
 
-    def _fetch_with_retry(self, *, cursor: str | None):
+    def _fetch_with_retry(self, *, cursor: str | None, limit: int | None = None):
         """Fetch one page, retrying only failures that can succeed later.
 
         PermanentSourceError deliberately propagates: a 400 will never become a 200.
         """
         attempt = 0
+        page_limit = limit if limit is not None else self.page_size
         while True:
             try:
-                return self.connector.fetch_page(cursor=cursor, limit=self.page_size)
+                return self.connector.fetch_page(cursor=cursor, limit=page_limit)
             except RateLimitedError as exc:
                 attempt += 1
                 if attempt > self.max_retries:

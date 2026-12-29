@@ -47,10 +47,12 @@ Phase 2 main-platform routes (`_via: main_platform`):
 | GET | `/api/v1/agent/runs/{id}/grouping` | Real `GROUP BY` counts over the run's document ids; unknown run → 404 |
 | GET | `/api/v1/agent/runs/{id}/export` | Pointer file + grouping snapshot (JSON download) |
 | GET | `/api/v1/agent/wizard-config` | Per-source enablement + counts; Historical Records needs Intelligent Layer |
+| POST | `/api/v1/agent/runs/{id}/synthesize` | Grounded synthesis from retrieved docs only; persists `synthesis` on the run file; 404 unknown run; provider outage → HTTP 200 + `status=provider_unavailable` |
+| GET | `/api/v1/agent/runs/{id}/synthesis` | Persisted synthesis or 404 if none yet |
 
 ## Run pointer files (`data/runs/`)
 
-Each retrieve writes a small JSON pointer file under `data/runs/` (gitignored): query, filters, document **ids** (not full documents), `include_visualizations`, created_at, status. Grouping, run detail, runs list, and export read this file. The main platform database remains the only source of truth for evidence. No new tables.
+Each retrieve writes a small JSON pointer file under `data/runs/` (gitignored): query, filters, document **ids** (not full documents), `include_visualizations`, created_at, status. Phase 3 may add a `synthesis` key to the same file. Grouping, run detail, runs list, export, and synthesis read this file. The main platform database remains the only source of truth for evidence. No new tables.
 
 ## Retrieve body (Phase 2)
 
@@ -71,11 +73,25 @@ Depth ranking windows: quick = top 25, standard = top 100, deep = top `max_docum
 
 `grouping_method: "postgres_group_by"`. Buckets: `by_document_type`, `by_year` (null date → `"unknown"`), `by_source`, `by_mineral`, `by_technologies`. Counts are real SQL aggregates over the run's ids only.
 
-## Result page notice (verbatim)
+## Result page notice (verbatim, Phase 3)
 
-> What this result does NOT show: This page presents only retrieved document metadata and database grouping counts. It does not contain synthesized findings, narrative conclusions, recommendations, trend charts, forecasts, or any LLM-generated analysis. Those capabilities belong to later phases.
+> What this result does NOT show: This page presents retrieved document metadata, database grouping counts, and synthesis generated from the retrieved documents only. It does not contain cross-source correlation narratives, generated diagrams, forecasts, or PDF/DOCX export. Those capabilities belong to later phases.
 
-There is **no** "Download Report (PDF)" control anywhere in Agent. Export is "Export raw result (JSON)" only.
+There is **no** "Download Report (PDF)" control anywhere in Agent. Export is "Export raw result (JSON)" only. There is no "confidence" percentage on synthesis.
+
+## Synthesis (Phase 3)
+
+`POST /api/v1/agent/runs/{id}/synthesize` builds a five-section synthesis (executive summary, key findings, techniques, institutions/sources, limitations) from **only** the run's retrieved documents, using the existing Intelligence Lab LLM provider (`app/services/rag/llm.py` — tokenharbor / `deepseek-v4.1-flash:free`). Max two provider calls (once + one JSON retry). Result is persisted under the run pointer file key `"synthesis"` (re-POST overwrites). `GET /api/v1/agent/runs/{id}/synthesis` returns the persisted object or 404 if none exists.
+
+**Citation rule (service-enforced, not prompt-only):** every claim in `key_findings` and `techniques_identified` must carry at least one `[doc:<uuid>]` citation that resolves to a retrieved document id, or the claim is dropped. Unknown citation ids are removed and listed in `citation_validation.dropped`. A list section whose citations were all dropped is marked `insufficient_evidence` and rendered as a label, not fabricated content. Statuses: `synthesized`, `insufficient_evidence`, `unparsable_model_output`, `provider_unavailable` (HTTP 200 — never 5xx for a provider outage).
+
+## Known data-coverage gap: technology entities
+
+`by_technologies` is legitimately empty today: the `entities` table contains only `entity_type = "mineral"` rows (7 entities, 454 document links as of Phase 2). There are **no technology entities**. Phase 3 synthesis is mineral-centric for the same reason. Closing this is a data-coverage expansion (technology gazetteer + re-extraction), **not** a Phase 3 task — deferred to a later entity-coverage step. Reviewers should not be surprised by empty technology grouping or missing technology dimensions in synthesis.
+
+## Historical Records proxy (temporary)
+
+Historical checkbox enablement uses IL `list_patterns` total > 0 as a **proxy** for "historical documents exist". The Intelligent Layer has no documents-count endpoint. A future Tier 1 IL addition could expose `GET /api/v1/historical/counts` → `{documents, signals, entities, candidates}`. Until then, a positive pattern count is treated as "historical data present"; IL down → disabled with the real reason.
 
 ## Fail-soft behavior
 

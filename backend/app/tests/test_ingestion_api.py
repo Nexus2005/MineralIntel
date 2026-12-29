@@ -6,6 +6,7 @@ background thread starts, so a 409 is asserted by planting an active job row.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -16,6 +17,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.db import SessionLocal, engine
 from app.main import app
+from app.services.ingestion.registry import SOURCE_KEYS
 
 client = TestClient(app)
 
@@ -57,14 +59,62 @@ def test_jobs_limit_is_bounded():
 @pytest.mark.parametrize(
     "payload",
     [
-        {"query": "", "limit": 10},
-        {"query": "lithium", "limit": 0},
-        {"query": "lithium", "limit": 9999},
+        {"source": "openalex", "query": "lithium", "limit": 0},
+        {"source": "openalex", "query": "lithium", "limit": 9999},
+        {"source": "openalex", "query": "lithium", "limit": 10, "pages": 0},
     ],
 )
 def test_run_validation_rejects_bad_input(payload):
+    # Pydantic rejects these before any dispatch or network access.
     response = client.post("/api/v1/ingestion/run", json=payload)
     assert response.status_code == 422
+
+
+def test_run_request_model_admits_every_registered_source():
+    """Every registry key must survive request validation without special-casing."""
+    from app.api.v1.ingestion import RunRequest
+
+    for source_key in SOURCE_KEYS:
+        request = RunRequest(source=source_key, query="lithium", limit=2, pages=1)
+        assert request.source == source_key
+
+
+def test_run_rejects_unknown_source_before_any_dispatch():
+    response = client.post(
+        "/api/v1/ingestion/run",
+        json={"source": "not-a-source", "query": "lithium", "limit": 5},
+    )
+    assert response.status_code == 404
+    assert "not-a-source" in response.json()["detail"]
+
+
+def test_run_refuses_unbounded_arxiv(monkeypatch):
+    """arXiv without a query or categories is refused 422 - before any fetch."""
+    monkeypatch.setattr(settings, "arxiv_categories", "")
+    response = client.post(
+        "/api/v1/ingestion/run", json={"source": "arxiv", "query": "", "limit": 5}
+    )
+    assert response.status_code == 422
+    assert "arXiv" in response.json()["detail"]
+
+
+def test_sources_endpoint_lists_every_source_with_status_and_notes():
+    """The sources listing is the UI's source of truth: items + notes, no secrets."""
+    response = client.get("/api/v1/ingestion/sources")
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body["notes"], list) and body["notes"]
+    items = body["items"]
+    assert {row["key"] for row in items} == set(SOURCE_KEYS)
+    for row in items:
+        assert isinstance(row["configured"], bool)
+        assert row["label"] and row["note"]
+        assert row["document_type"] and row["env_vars"] is not None
+        if not row["configured"]:
+            # An unconfigured row must name the variable to set; it must never
+            # carry the credential value itself.
+            assert row["detail"]
+            assert not any(str(v) in json.dumps(row) for v in (settings.openalex_api_key or "", settings.kaggle_api_token or "") if v)
 
 
 def test_run_rejects_duplicate_active_job():
@@ -74,14 +124,14 @@ def test_run_rejects_duplicate_active_job():
     from app.repositories.documents import get_or_create_source
     from app.services.ingestion.openalex import OpenAlexConnector
 
-    payload = RunRequest(query="pytest duplicate guard", limit=3)
+    payload = RunRequest(source="openalex", query="pytest duplicate guard", limit=3, pages=1)
     connector = OpenAlexConnector(
         query=payload.query,
         api_key=settings.openalex_api_key,
         country_code=None,
         contact_email=settings.contact_email,
     )
-    idempotency_key = f"openalex:{connector.build_filter()}:{payload.limit}"
+    idempotency_key = f"openalex:{connector.build_filter()}:{payload.limit}:{payload.pages}"
     connector.close()
 
     with SessionLocal() as session:

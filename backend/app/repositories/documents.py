@@ -67,6 +67,15 @@ def get_or_create_source(
     """Return (source, created). Keeps connector runs from creating duplicates."""
     source = session.scalar(select(Source).where(Source.name == name))
     if source is not None:
+        # Refresh the recorded configuration rather than freezing the first run's.
+        # It describes how this source is retrieved *now* - filters, page size,
+        # which upstream resource ids - and the sources page displays it. Leaving
+        # it untouched meant a corrected setting never appeared: the data.gov.in
+        # row kept advertising the API key that had been pasted into the resource
+        # list, so the UI showed a configuration the connector no longer used.
+        if config and config != source.config:
+            source.config = config
+            session.flush()
         return source, False
 
     source = Source(

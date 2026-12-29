@@ -5,8 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, apiPost } from "@/lib/api-client";
 import type {
   IngestionJobRow,
+  IngestionSourcesResponse,
   JobsResponse,
   RunResponse,
+  SourceStatusRow,
   SourcesResponse,
 } from "@/lib/types";
 
@@ -44,6 +46,10 @@ const POLLABLE = new Set(["queued", "running"]);
 
 export default function SourcesPage() {
   const [sources, setSources] = useState<Loadable<SourcesResponse>>({ state: "loading" });
+  const [catalog, setCatalog] = useState<Loadable<IngestionSourcesResponse>>({
+    state: "loading",
+  });
+  const [source, setSource] = useState("openalex");
   const [jobs, setJobs] = useState<JobsResponse | null>(null);
   const [query, setQuery] = useState("lithium extraction");
   const [country, setCountry] = useState("IN");
@@ -53,14 +59,20 @@ export default function SourcesPage() {
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async () => {
-    const [sourceResponse, jobResponse] = await Promise.all([
+    const [sourceResponse, catalogResponse, jobResponse] = await Promise.all([
       apiGet<SourcesResponse>("/api/v1/sources"),
+      apiGet<IngestionSourcesResponse>("/api/v1/ingestion/sources"),
       apiGet<JobsResponse>("/api/v1/ingestion/jobs?limit=10"),
     ]);
     if (sourceResponse.ok && sourceResponse.data) {
       setSources({ state: "loaded", value: sourceResponse.data });
     } else {
       setSources({ state: "error", message: sourceResponse.error ?? "Request failed" });
+    }
+    if (catalogResponse.ok && catalogResponse.data) {
+      setCatalog({ state: "loaded", value: catalogResponse.data });
+    } else {
+      setCatalog({ state: "error", message: catalogResponse.error ?? "Request failed" });
     }
     if (jobResponse.ok && jobResponse.data) setJobs(jobResponse.data);
   }, []);
@@ -89,6 +101,7 @@ export default function SourcesPage() {
     setBusy(true);
     setNotice(null);
     const response = await apiPost<RunResponse>("/api/v1/ingestion/run", {
+      source,
       query,
       country: country || null,
       limit: Number(limit) || 25,
@@ -97,11 +110,14 @@ export default function SourcesPage() {
     if (response.ok && response.data) {
       setNotice({
         kind: "ok",
-        text: `Ingestion started — ${response.data.message}`,
+        text: `Ingestion started on ${source} — ${response.data.message}`,
       });
       void load();
     } else if (response.status === 409) {
       setNotice({ kind: "warn", text: response.error ?? "An identical run is already active." });
+    } else if (response.status === 503) {
+      // The backend names the missing environment variable; show it verbatim.
+      setNotice({ kind: "err", text: response.error ?? "Source credential missing." });
     } else {
       setNotice({ kind: "err", text: response.error ?? "Could not start ingestion." });
     }
@@ -112,8 +128,8 @@ export default function SourcesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <span className="eyebrow">DATA SOURCES</span>
-        <h1 className="heading-xl mt-4">Sources &amp; ingestion</h1>
+        <span className="section-label">DATA SOURCES</span>
+        <h1 className="display-xl mt-4">Sources &amp; ingestion</h1>
         <p className="mt-2 max-w-3xl text-[14px] muted">
           Every source is a real connector. Running an ingestion fetches records
           from the upstream API and writes them with full provenance; identical
@@ -124,10 +140,29 @@ export default function SourcesPage() {
       <div className="card p-5">
         <h2 className="text-sm font-bold">Run an ingestion</h2>
         <p className="mt-1 text-[12.5px] muted">
-          Fetches from OpenAlex with your verified API key. The fetch runs in the
-          background; counters below come straight from the job row.
+          Pick any configured connector. The fetch runs in the background; counters
+          below come straight from the job row, and a source without its credential
+          is refused with the environment variable to set.
         </p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+        <div className="mt-4 grid gap-3 sm:grid-cols-5">
+          <select
+            className="input"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+            aria-label="Source connector"
+            disabled={catalog.state !== "loaded"}
+          >
+            {catalog.state === "loaded" ? (
+              catalog.value.items.map((row) => (
+                <option key={row.key} value={row.key} disabled={!row.configured}>
+                  {row.label}
+                  {row.configured ? "" : " — credential missing"}
+                </option>
+              ))
+            ) : (
+              <option value="openalex">OpenAlex</option>
+            )}
+          </select>
           <input
             className="input sm:col-span-2"
             value={query}
@@ -174,12 +209,85 @@ export default function SourcesPage() {
             {notice.text}
           </div>
         )}
-        <p className="mt-4 border-t border-[#eef1f4] pt-3 text-[11.5px] muted">
-          For large backfills or scheduled runs use the CLI:{" "}
-          <code className="rounded bg-[#f4f6f8] px-1.5 py-0.5">
-            python -m app.workers.ingest --query &quot;lithium extraction&quot; --limit 100
+        <p className="mt-4 border-t border-[var(--line-soft)] pt-3 text-[11.5px] muted">
+          For large backfills or scheduled runs use the CLI. The{" "}
+          <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5">--source</code> flag
+          selects any registered connector, e.g.{" "}
+          <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5">
+            python -m app.workers.ingest --source lens --query &quot;lithium ion battery
+            recycling&quot; --country IN --limit 50
+          </code>{" "}
+          or{" "}
+          <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5">
+            --source epo_ops --query &quot;lithium ion battery&quot; --country EP --limit 25
           </code>
+          . Note EPO OPS costs one request per record on top of the search, so its runs are
+          deliberately small.
         </p>
+      </div>
+
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between p-5">
+          <div>
+            <h2 className="text-sm font-bold">Connector catalog</h2>
+            <p className="mt-1 text-[12.5px] muted">
+              Live credential status from <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5">/api/v1/ingestion/sources</code> —
+              an unconfigured source names the variable it needs and cannot be run from here.
+            </p>
+          </div>
+          {catalog.state === "loaded" && (
+            <span className="pill pill-gray">
+              {catalog.value.items.filter((row) => row.configured).length}/
+              {catalog.value.items.length} configured
+            </span>
+          )}
+        </div>
+
+        {catalog.state === "loading" && (
+          <p className="px-5 pb-5 text-sm muted">Loading connectors…</p>
+        )}
+        {catalog.state === "error" && (
+          <p className="px-5 pb-5 text-sm text-[var(--red)]">{catalog.message}</p>
+        )}
+
+        {catalog.state === "loaded" && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-y border-[var(--line-soft)] bg-[var(--card-2)] text-[11px] uppercase tracking-wider muted2">
+                  <th className="px-5 py-2.5 font-semibold">Connector</th>
+                  <th className="px-5 py-2.5 font-semibold">Produces</th>
+                  <th className="px-5 py-2.5 font-semibold">Status</th>
+                  <th className="px-5 py-2.5 font-semibold">Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {catalog.value.items.map((row: SourceStatusRow) => (
+                  <tr key={row.key} className="border-b border-[var(--line-soft)] last:border-0">
+                    <td className="px-5 py-3">
+                      <span className="font-semibold">{row.label}</span>
+                      <span className="mt-0.5 block text-[11px] muted2">{row.key}</span>
+                    </td>
+                    <td className="px-5 py-3 muted">{row.document_type}</td>
+                    <td className="px-5 py-3">
+                      {row.configured ? (
+                        <span className="pill pill-green">configured</span>
+                      ) : (
+                        <span
+                          className="pill pill-red"
+                          title={`Set ${row.env_vars.join(", ")}`}
+                        >
+                          {row.env_vars.join(", ")} missing
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-[12px] muted">{row.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="card overflow-hidden">
@@ -204,7 +312,7 @@ export default function SourcesPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead>
-                <tr className="border-y border-[#eef1f4] bg-[#fafcfe] text-[11px] uppercase tracking-wider muted2">
+                <tr className="border-y border-[var(--line-soft)] bg-[var(--card-2)] text-[11px] uppercase tracking-wider muted2">
                   <th className="px-5 py-2.5 font-semibold">Source</th>
                   <th className="px-5 py-2.5 font-semibold">Type</th>
                   <th className="px-5 py-2.5 font-semibold">Records</th>
@@ -214,7 +322,7 @@ export default function SourcesPage() {
               </thead>
               <tbody>
                 {sources.value.items.map((source) => (
-                  <tr key={source.id} className="border-b border-[#f4f6f8] last:border-0">
+                  <tr key={source.id} className="border-b border-[var(--line-soft)] last:border-0">
                     <td className="px-5 py-3">
                       <span className="font-semibold">{source.name}</span>
                       {source.base_url && (
@@ -252,7 +360,7 @@ export default function SourcesPage() {
         <div className="p-5">
           <h2 className="text-sm font-bold">Recent ingestion jobs</h2>
           <p className="mt-1 text-[12.5px] muted">
-            Real counters from the <code className="rounded bg-[#f4f6f8] px-1.5 py-0.5">ingestion_jobs</code>{" "}
+            Real counters from the <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5">ingestion_jobs</code>{" "}
             table — including failures and their error log.
           </p>
         </div>
@@ -264,7 +372,7 @@ export default function SourcesPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead>
-                <tr className="border-y border-[#eef1f4] bg-[#fafcfe] text-[11px] uppercase tracking-wider muted2">
+                <tr className="border-y border-[var(--line-soft)] bg-[var(--card-2)] text-[11px] uppercase tracking-wider muted2">
                   <th className="px-5 py-2.5 font-semibold">Status</th>
                   <th className="px-5 py-2.5 font-semibold">Source</th>
                   <th className="px-5 py-2.5 font-semibold">Fetched</th>
@@ -277,7 +385,7 @@ export default function SourcesPage() {
               </thead>
               <tbody>
                 {jobs.items.map((job) => (
-                  <tr key={job.id} className="border-b border-[#f4f6f8] last:border-0">
+                  <tr key={job.id} className="border-b border-[var(--line-soft)] last:border-0">
                     <td className="px-5 py-3">{statusPill(job.status)}</td>
                     <td className="px-5 py-3 muted">{job.source_name ?? "—"}</td>
                     <td className="px-5 py-3 font-semibold">{job.records_fetched ?? 0}</td>

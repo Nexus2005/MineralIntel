@@ -41,7 +41,7 @@
 .mi-login .forgot a{color:#167dff;font-size:13.5px;text-decoration:none}
 .mi-login .signbtn{width:100%;background:#167dff;color:#fff;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px}
 .mi-login .signbtn:hover{background:#0f64d6}
-.mi-login .rem{display:flex;align-items:center;gap:8px;font-size:13.5px;color:#555;margin-top:14px}
+.mi-login .err{color:#dc2626;font-size:13.5px;margin:0 0 12px}.mi-login .rem{display:flex;align-items:center;gap:8px;font-size:13.5px;color:#555;margin-top:14px}
 .mi-login .new{border-top:1px solid #eee;margin-top:22px;padding-top:18px;text-align:center;color:#777;font-size:13.5px}
 .mi-login .createbtn{display:block;text-align:center;margin-top:12px;background:#f1f6fd;color:#167dff;font-weight:600;border-radius:12px;padding:13px;text-decoration:none;font-size:14.5px}
 .mi-login .rule{border:0;border-top:1px solid #eee;margin:18px 0}

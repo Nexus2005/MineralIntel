@@ -20,12 +20,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (pathname !== "/" && pathname !== "/login") {
       let authed = false;
+      let role = "user";
       try {
         authed = localStorage.getItem("mi-auth") === "analyst";
+        role = localStorage.getItem("mi-role") ?? "user";
       } catch {
         authed = false;
       }
-      if (!authed) router.replace("/login");
+      if (!authed) {
+        router.replace("/login");
+      } else if (pathname.startsWith("/admin") && role !== "admin") {
+        router.replace("/dashboard");
+      }
     }
   }, [pathname, router]);
 
@@ -43,9 +49,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const logout = () => {
     try {
-      localStorage.removeItem("mi-auth");
-      localStorage.removeItem("mi-user");
-    } catch {
+        localStorage.removeItem("mi-auth");
+        localStorage.removeItem("mi-user");
+        localStorage.removeItem("mi-role");
+      } catch {
       /* storage unavailable — still route to login */
     }
     router.push("/login");

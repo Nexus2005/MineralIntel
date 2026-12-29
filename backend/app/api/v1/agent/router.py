@@ -1,10 +1,12 @@
-"""Agent routes: Intelligent Layer proxy + Phase 2 main-platform wizard.
+"""Agent routes: Intelligent Layer proxy + Phase 2–3 main-platform wizard.
 
 Proxy routes under ``/api/v1/agent`` forward to the Intelligent Layer and stamp
-``_via: intelligent_layer``. Phase 2 retrieve/runs/grouping routes answer from the
-main platform database and JSON pointer files under ``data/runs/``, with
-``_via: main_platform``. Failures stay honest: unreachable is 503 with the real
-transport error; malformed retrieve bodies are 400; unknown run_ids are 404.
+``_via: intelligent_layer``. Phase 2 retrieve/runs/grouping and Phase 3
+synthesize routes answer from the main platform database and JSON pointer files
+under ``data/runs/``, with ``_via: main_platform``. Failures stay honest:
+unreachable IL is 503 with the real transport error; malformed retrieve bodies
+are 400; unknown run_ids are 404; provider outages are HTTP 200 with
+status="provider_unavailable" on the synthesis body.
 """
 
 from __future__ import annotations
@@ -291,3 +293,36 @@ async def agent_wizard_config(session: Session = Depends(get_db)):  # noqa: B008
         }
     )
     return _main({"sources": sources, "no_synthesis_notice": wizard.NO_SYNTHESIS_NOTICE})
+
+
+# ---- Phase 3: grounded synthesis over retrieved evidence ----
+
+
+@router.post("/runs/{run_id}/synthesize")
+async def agent_synthesize(run_id: str, session: Session = Depends(get_db)):  # noqa: B008
+    """Generate (or regenerate) a cited synthesis for one run.
+
+    Always HTTP 200 when the run exists — provider failures surface as
+    status="provider_unavailable" so the UI can show them inline.
+    """
+    try:
+        wizard.load_run(run_id)
+    except wizard.RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"run {run_id} not found") from None
+
+    documents = wizard.load_documents_for_synthesis(session, run_id)
+    grouping = wizard.group_run(session, run_id)
+    synthesis = await wizard.synthesize_run(run_id, documents, grouping)
+    wizard.persist_synthesis(run_id, synthesis)
+    return _main(synthesis)
+
+
+@router.get("/runs/{run_id}/synthesis")
+def agent_get_synthesis(run_id: str):
+    try:
+        synthesis = wizard.load_synthesis(run_id)
+    except wizard.RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"run {run_id} not found") from None
+    if synthesis is None:
+        raise HTTPException(status_code=404, detail=f"no synthesis for run {run_id}") from None
+    return _main({"run_id": run_id, "synthesis": synthesis})

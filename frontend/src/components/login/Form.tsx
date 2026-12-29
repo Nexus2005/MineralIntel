@@ -1,93 +1,85 @@
 "use client";
 
-import Link from "next/link";
+import { useState } from "react";
 
-import { supabaseConfigured } from "@/lib/supabase";
+import { useSiteContent } from "@/components/cms/useSiteContent";
+import { textOf } from "@/lib/site-content";
 import { useLoginForm } from "./useLoginForm";
 
-/** Right form card — email/password + OAuth, Supabase or demo fallback. */
-export function LoginForm({ mode, setMode }: {
-  mode: "signin" | "signup" | "reset";
-  setMode: (m: "signin" | "signup" | "reset") => void;
-}) {
-  const f = useLoginForm(mode);
-  const showPwId = "mi-pw";
+/**
+ * Right form card — exact replica of login.html's sign-in view
+ * (same classes, same copy). Email + password only; every text is a
+ * CMS slot (login.form), editable from /admin.
+ */
+export function LoginForm() {
+  const f = useLoginForm();
+  const cms = useSiteContent(["login.form"]);
+  const t = (key: string, fallback: string) =>
+    textOf(cms, "login.form", key, fallback);
+  const [showPw, setShowPw] = useState(false);
   return (
     <div className="form-col">
-      <h2>{mode === "signup" ? "Create account" : mode === "reset" ? "Reset password" : "Welcome back"}</h2>
-      <p className="sub">
-        {mode === "signup"
-          ? "Join MineralIntel to query live evidence."
-          : mode === "reset"
-            ? "We will email you a reset link."
-            : "Sign in to open the Global Research Dashboard."}
-      </p>
-      <div className="soc">
-        <button type="button" onClick={() => void f.oauth("google")}>
-          <span className="meta-mark">G</span> Google
-        </button>
-        <button type="button" onClick={() => void f.oauth("github")}>
-          <span className="meta-mark">#</span> GitHub
-        </button>
-      </div>
-      <div className="or">or continue with email</div>
-      <form onSubmit={(e) => { e.preventDefault(); void f.submit(setMode); }}>
-        {mode === "signup" && (
+      <section id="v-signin">
+        <h2 style={{ textAlign: "left" }}>
+          {t("signin_title", "Welcome back")}
+        </h2>
+        <p
+          className="sub"
+          style={{ textAlign: "left" }}
+          dangerouslySetInnerHTML={{
+            __html: t(
+              "signin_sub_html",
+              "Easily manage your mineral intelligence<br>all in one dashboard.",
+            ),
+          }}
+        />
+        <hr className="rule" />
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void f.submit();
+          }}
+        >
           <label className="f">
-            Full name
-            <input value={f.name} onChange={(e) => f.setName(e.target.value)} placeholder="A. Analyst" autoComplete="name" />
+            {t("email_label", "Email address")}
+            <input
+              type="email"
+              value={f.email}
+              onChange={(e) => f.setEmail(e.target.value)}
+              placeholder={t("email_ph", "Your email address")}
+              autoComplete="email"
+            />
           </label>
-        )}
-        <label className="f">
-          Email
-          <input type="email" value={f.email} onChange={(e) => f.setEmail(e.target.value)} placeholder="analyst@mineralintel.in" autoComplete="email" />
-        </label>
-        {mode !== "reset" && (
-          <label className="f" htmlFor={showPwId}>
-            Password
+          <label className="f">
+            {t("password_label", "Password")}
             <span className="pw-wrap">
               <input
-                id={showPwId}
-                type="password"
+                type={showPw ? "text" : "password"}
                 value={f.password}
                 onChange={(e) => f.setPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                placeholder={t("password_ph", "Enter your password")}
+                autoComplete="current-password"
               />
-            </span>
-          </label>
-        )}
-        {f.error && <p className="err">{f.error}</p>}
-        {f.info && <p className="ok">{f.info}</p>}
-        {!supabaseConfigured && (
-          <p className="demo-note">Demo build — Supabase keys not set, sign-in stays local.</p>
-        )}
-        <button type="submit" className="cta" disabled={!f.valid || f.busy}>
-          {f.busy ? "Please wait…" : mode === "signup" ? "Create account" : mode === "reset" ? "Send reset link" : "Sign in"}
-        </button>
-      </form>
-      <div className="switch">
-        {mode === "signin" ? (
-          <>
-            <span>
-              New here?{" "}
-              <button type="button" className="link" onClick={() => setMode("signup")}>
-                Create account
+              <button type="button" onClick={() => setShowPw((v) => !v)}>
+                👁
               </button>
             </span>
-            <button type="button" className="link" onClick={() => setMode("reset")}>
-              Forgot password?
-            </button>
-          </>
-        ) : (
-          <button type="button" className="link" onClick={() => setMode("signin")}>
-            Back to sign in
+          </label>
+          {f.error && <p className="err">{f.error}</p>}
+          <button type="submit" className="signbtn" disabled={!f.valid || f.busy}>
+            {f.busy ? "Signing in…" : t("signin_button", "Sign in")}
           </button>
-        )}
-      </div>
-      <p className="fine">
-        <Link href="/">Back to site</Link>
-      </p>
+        </form>
+        <p
+          className="legal"
+          dangerouslySetInnerHTML={{
+            __html: t(
+              "legal_html",
+              "By continuing, you agree to our <span>Terms</span> and <span>Privacy Policy</span>.",
+            ),
+          }}
+        />
+      </section>
     </div>
   );
 }

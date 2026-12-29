@@ -55,8 +55,8 @@ export default function AssistantPage() {
   return (
     <div className="space-y-6">
       <div>
-        <span className="eyebrow">AI ASSISTANT</span>
-        <h1 className="heading-xl mt-4">Ask the evidence</h1>
+        <span className="section-label">AI ASSISTANT</span>
+        <h1 className="display-xl mt-4">Ask the evidence</h1>
         <p className="mt-2 max-w-3xl text-[14px] muted">
           Answers are generated <strong>only</strong> from records already in the
           database, and every claim is cited back to a real record you can open.
@@ -74,7 +74,7 @@ export default function AssistantPage() {
       >
         <textarea
           className="input min-h-[96px] resize-y"
-          placeholder="Ask about a mineral, technology, method, institution, or region…"
+          placeholder="Ask about a mineral, technology, method, institution, or regionâ€¦"
           value={question}
           maxLength={500}
           onChange={(event) => setQuestion(event.target.value)}
@@ -82,7 +82,7 @@ export default function AssistantPage() {
         />
         <div className="mt-3 flex items-center gap-3">
           <button className="btn-primary" type="submit" disabled={busy || !question.trim()}>
-            {busy ? "Retrieving evidence…" : "Ask"}
+            {busy ? "Retrieving evidenceâ€¦" : "Ask"}
           </button>
           <span className="text-[11.5px] muted2">{question.length}/500</span>
         </div>
@@ -105,7 +105,7 @@ export default function AssistantPage() {
 
       {busy && (
         <div className="card p-8 text-sm muted">
-          Searching the indexed records, then composing a cited answer…
+          Searching the indexed records, then composing a cited answerâ€¦
         </div>
       )}
 
@@ -114,8 +114,8 @@ export default function AssistantPage() {
           <h2 className="text-sm font-bold">Could not reach the API</h2>
           <p className="mt-1 text-sm muted">{transportError}</p>
           <p className="mt-1 text-xs muted2">
-            Start the backend from <code className="rounded bg-[#f4f6f8] px-1.5 py-0.5">backend/</code>{" "}
-            with <code className="rounded bg-[#f4f6f8] px-1.5 py-0.5">uvicorn app.main:app --port 8000</code>.
+            Start the backend from <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5">backend/</code>{" "}
+            with <code className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5">uvicorn app.main:app --port 8000</code>.
           </p>
         </div>
       )}
@@ -140,14 +140,14 @@ export default function AssistantPage() {
             )}
 
             {result.message && (
-              <div className="mt-4 rounded-xl bg-[#fff8e6] p-4 text-[13px] leading-relaxed text-[var(--amber)]">
+              <div className="mt-4 rounded-xl bg-[var(--accent-soft)] p-4 text-[13px] leading-relaxed text-[var(--amber)]">
                 {result.message}
               </div>
             )}
 
-            <p className="mt-4 border-t border-[#eef1f4] pt-3 text-[11.5px] muted">
+            <p className="mt-4 border-t border-[var(--line-soft)] pt-3 text-[11.5px] muted">
               The text above is model interpretation of the retrieved records
-              below — not a verified scientific conclusion.
+              below â€” not a verified scientific conclusion.
             </p>
           </div>
 
@@ -157,7 +157,7 @@ export default function AssistantPage() {
                 Citations ({result.citations.length})
               </h2>
               <p className="mt-1 text-[11.5px] muted">
-                Validated against the retrieved set — any citation not present in
+                Validated against the retrieved set â€” any citation not present in
                 the evidence is discarded before you see it.
               </p>
               <ul className="mt-3 space-y-2">
@@ -167,7 +167,7 @@ export default function AssistantPage() {
                       href={`/documents/${citation.document_id}`}
                       className="text-[13px] font-semibold text-[var(--blue)]"
                     >
-                      {citation.title ?? citation.document_id} ↗
+                      {citation.title ?? citation.document_id} â†—
                     </Link>
                   </li>
                 ))}

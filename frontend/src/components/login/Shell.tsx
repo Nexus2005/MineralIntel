@@ -1,16 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { Suspense, useEffect, useRef } from "react";
 
 import loginCss from "./loginCss";
 import { loginRippleJs } from "./ripple";
 import { LoginForm } from "./Form";
-import { useLoginMode } from "./useLoginMode";
 import { LoginWaterPanel } from "./WaterPanel";
 
 function LoginInner() {
-  const { mode, setMode } = useLoginMode();
   const ran = useRef(false);
 
   useEffect(() => {
@@ -41,11 +38,8 @@ function LoginInner() {
     <div className="mi-login">
       <div className="login-wrap">
         <LoginWaterPanel />
-        <LoginForm mode={mode} setMode={setMode} />
+        <LoginForm />
       </div>
-      <p className="fine" style={{ textAlign: "center", marginTop: 16 }}>
-        <Link href="/">Back to site</Link>
-      </p>
     </div>
   );
 }

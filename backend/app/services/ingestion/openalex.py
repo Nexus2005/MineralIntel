@@ -129,6 +129,7 @@ class OpenAlexConnector(SourceConnector):
         api_key: str = "",
         country_code: str | None = None,
         from_publication_date: str | None = None,
+        to_publication_date: str | None = None,
         document_type: str | None = None,
         client: httpx.Client | None = None,
         contact_email: str = "",
@@ -138,6 +139,7 @@ class OpenAlexConnector(SourceConnector):
         self.api_key = api_key
         self.country_code = country_code
         self.from_publication_date = from_publication_date
+        self.to_publication_date = to_publication_date
         self.document_type = document_type
         self.contact_email = contact_email
         self.request_interval_seconds = request_interval_seconds
@@ -160,6 +162,8 @@ class OpenAlexConnector(SourceConnector):
             parts.append(f"institutions.country_code:{self.country_code}")
         if self.from_publication_date:
             parts.append(f"from_publication_date:{self.from_publication_date}")
+        if self.to_publication_date:
+            parts.append(f"to_publication_date:{self.to_publication_date}")
         if self.document_type:
             parts.append(f"type:{self.document_type}")
         return ",".join(parts)

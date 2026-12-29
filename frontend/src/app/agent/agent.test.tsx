@@ -61,21 +61,98 @@ const WIZARD_CONFIG = {
 
 const RUNS_EMPTY = { items: [], total: 0, _via: "main_platform" };
 
+const SYNTHESIS_OK = {
+  status: "synthesized",
+  model: "deepseek-v4.1-flash:free",
+  sections: {
+    executive_summary: "Lithium recovery is discussed in [doc:d1].",
+    key_findings: [
+      { claim: "Acid leaching is common.", citations: ["d1"] },
+    ],
+    techniques_identified: [
+      { name: "Acid leaching", summary: "Dilute acid", citations: ["d1"] },
+    ],
+    institutions_and_sources: [
+      { name: "OpenAlex", kind: "source", citations: ["d1"] },
+    ],
+    limitations: "Based only on the retrieved set.",
+    insufficient_evidence: false,
+  },
+  citation_validation: { kept: 4, dropped: [] },
+  generated_at: "2026-09-24T10:00:00+00:00",
+  _via: "main_platform",
+};
+
+const RUN_FIXTURE = {
+  run_id: "aa79fee9-9a1a-44d4-8233-39f59c2d9b07",
+  query: "Lithium extraction techniques",
+  sources: ["paper"],
+  depth: "standard",
+  time_range: "10y",
+  max_documents: 100,
+  include_visualizations: true,
+  created_at: "2026-09-24T10:00:00+00:00",
+  status: "succeeded",
+  document_count: 1,
+  documents: [
+    {
+      id: "d1",
+      title: "Lithium extraction",
+      document_type: "paper",
+      source: "openalex",
+      publication_date: "2025-01-01",
+      source_url: null,
+    },
+  ],
+  filters_applied: {},
+  _via: "main_platform",
+};
+
+const GROUPING_FIXTURE = {
+  by_document_type: { paper: 1 },
+  by_year: { "2025": 1 },
+  by_source: { openalex: 1 },
+  by_mineral: [{ name: "lithium", document_count: 1 }],
+  by_technologies: [],
+  document_count: 1,
+  grouping_method: "postgres_group_by",
+  _via: "main_platform",
+};
+
 function mockFetch(routes: Record<string, unknown>) {
-  return vi.fn(async (input: RequestInfo | URL) => {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
     const path = url.replace(/^https?:\/\/[^/]+/, "");
     if (path in routes) {
       return jsonResponse(200, routes[path]);
     }
+    if (path.includes("/synthesize") && init?.method === "POST") {
+      if (routes["__synthesize_status__"] === 404) {
+        return jsonResponse(404, { detail: "run not found" });
+      }
+      return jsonResponse(200, routes["__synthesize__"] ?? SYNTHESIS_OK);
+    }
+    if (path.includes("/synthesis") && (!init || init.method === "GET" || !init.method)) {
+      if (routes["__synthesis__"] === undefined) {
+        return jsonResponse(404, { detail: "no synthesis yet" });
+      }
+      if (routes["__synthesis__"] === null) {
+        return jsonResponse(404, { detail: "no synthesis for run" });
+      }
+      return jsonResponse(200, {
+        run_id: "aa79fee9-9a1a-44d4-8233-39f59c2d9b07",
+        synthesis: routes["__synthesis__"],
+        _via: "main_platform",
+      });
+    }
     if (path.includes("/runs/") && path.endsWith("/grouping")) {
-      return jsonResponse(200, routes["__grouping__"] ?? {});
+      return jsonResponse(200, routes["__grouping__"] ?? GROUPING_FIXTURE);
     }
     if (path.includes("/runs/") && path.endsWith("/export")) {
       return jsonResponse(200, routes["__export__"] ?? {});
     }
-    if (path.includes("/runs/")) {
-      return jsonResponse(200, routes["__run__"] ?? {});
+    if (path.includes("/runs/") && (!init || !init.method || init.method === "GET")) {
+      return jsonResponse(200, routes["__run__"] ?? RUN_FIXTURE);
     }
     if (path.includes("/health")) {
       return jsonResponse(200, routes["__health__"] ?? HEALTH_OK);
@@ -214,40 +291,7 @@ describe("Agent run result page", () => {
     vi.stubGlobal(
       "fetch",
       mockFetch({
-        __run__: {
-          run_id: "aa79fee9-9a1a-44d4-8233-39f59c2d9b07",
-          query: "Lithium extraction techniques",
-          sources: ["paper"],
-          depth: "standard",
-          time_range: "10y",
-          max_documents: 100,
-          include_visualizations: true,
-          created_at: "2026-09-24T10:00:00+00:00",
-          status: "succeeded",
-          document_count: 1,
-          documents: [
-            {
-              id: "d1",
-              title: "Lithium extraction",
-              document_type: "paper",
-              source: "openalex",
-              publication_date: "2025-01-01",
-              source_url: null,
-            },
-          ],
-          filters_applied: {},
-          _via: "main_platform",
-        },
-        __grouping__: {
-          by_document_type: { paper: 1 },
-          by_year: { "2025": 1 },
-          by_source: { openalex: 1 },
-          by_mineral: [{ name: "lithium", document_count: 1 }],
-          by_technologies: [],
-          document_count: 1,
-          grouping_method: "postgres_group_by",
-          _via: "main_platform",
-        },
+        __synthesis__: null,
       }),
     );
 
@@ -258,27 +302,19 @@ describe("Agent run result page", () => {
     });
     const notice = screen.getByTestId("no-synthesis-notice").textContent ?? "";
     expect(notice).toContain("What this result does NOT show");
-    expect(notice).toContain("does not contain synthesized");
+    expect(notice).toContain("synthesis generated from the retrieved documents only");
+    expect(notice).toContain("cross-source correlation narratives");
   });
 
   it("does not render any Download PDF control", async () => {
     vi.stubGlobal(
       "fetch",
       mockFetch({
+        __synthesis__: null,
         __run__: {
-          run_id: "aa79fee9-9a1a-44d4-8233-39f59c2d9b07",
-          query: "q",
-          sources: [],
-          depth: "standard",
-          time_range: "10y",
-          max_documents: 100,
-          include_visualizations: false,
-          created_at: "2026-09-24T10:00:00+00:00",
-          status: "succeeded",
+          ...RUN_FIXTURE,
           document_count: 0,
           documents: [],
-          filters_applied: {},
-          _via: "main_platform",
         },
         __grouping__: {
           by_document_type: {},
@@ -302,6 +338,162 @@ describe("Agent run result page", () => {
     expect(text.toLowerCase()).not.toContain("download report");
     expect(screen.queryByTestId("export-json")).toBeTruthy();
     expect(screen.queryByTestId("rerun-button")).toBeTruthy();
+    expect(text.toLowerCase()).not.toContain("confidence");
+  });
+
+  it("shows Generate synthesis when no synthesis exists", async () => {
+    vi.stubGlobal("fetch", mockFetch({ __synthesis__: null }));
+    render(React.createElement(AgentRunResultPage));
+    await waitFor(() => {
+      expect(screen.getByTestId("generate-synthesis")).toBeTruthy();
+    });
+    expect(screen.getByTestId("generate-synthesis").textContent).toContain(
+      "Generate synthesis",
+    );
+  });
+
+  it("POSTs synthesize on click and shows the loading state", async () => {
+    let resolveSynth: ((value: FetchResult) => void) | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/synthesize") && init?.method === "POST") {
+        return new Promise<FetchResult>((resolve) => {
+          resolveSynth = resolve;
+        }) as unknown as ReturnType<typeof fetch>;
+      }
+      if (url.includes("/synthesis")) {
+        return jsonResponse(404, { detail: "no synthesis yet" });
+      }
+      if (url.includes("/grouping")) return jsonResponse(200, GROUPING_FIXTURE);
+      if (url.includes("/runs/")) return jsonResponse(200, RUN_FIXTURE);
+      return jsonResponse(404, {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(React.createElement(AgentRunResultPage));
+    await waitFor(() => {
+      expect(screen.getByTestId("generate-synthesis")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("generate-synthesis"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("synthesis-loading")).toBeTruthy();
+    });
+    expect(screen.getByTestId("synthesis-loading").textContent).toContain(
+      "Generating synthesis...",
+    );
+
+    const finish = resolveSynth;
+    expect(finish).toBeTypeOf("function");
+    finish?.(jsonResponse(200, SYNTHESIS_OK));
+    await waitFor(() => {
+      expect(screen.getByTestId("synthesis-content")).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/synthesize"),
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("renders the five synthesis sections in order", async () => {
+    vi.stubGlobal("fetch", mockFetch({ __synthesis__: SYNTHESIS_OK }));
+    render(React.createElement(AgentRunResultPage));
+    await waitFor(() => {
+      expect(screen.getByTestId("synthesis-content")).toBeTruthy();
+    });
+    const order = [
+      "synthesis-executive-summary-label",
+      "synthesis-key-findings-label",
+      "synthesis-techniques-label",
+      "synthesis-institutions-label",
+      "synthesis-limitations-label",
+    ].map((id) => screen.getByTestId(id));
+    const parent = order[0].parentElement;
+    expect(parent).toBeTruthy();
+    const indices = order.map((el) =>
+      Array.from(parent!.children).indexOf(el.parentElement ?? el),
+    );
+    // Labels live in sibling divs under the content container.
+    const container = screen.getByTestId("synthesis-content");
+    const childOrder = order.map((el) => {
+      let node: HTMLElement | null = el;
+      while (node && node.parentElement !== container) node = node.parentElement;
+      return node ? Array.from(container.children).indexOf(node) : -1;
+    });
+    const sorted = [...childOrder].sort((a, b) => a - b);
+    expect(childOrder).toEqual(sorted);
+    expect(indices.length).toBe(5);
+    expect(screen.getByTestId("synthesis-executive-summary").textContent).toContain(
+      "[doc:d1]",
+    );
+    expect(screen.getByTestId("synthesis-key-findings")).toBeTruthy();
+    expect(screen.getByTestId("synthesis-techniques")).toBeTruthy();
+    expect(screen.getByTestId("synthesis-institutions")).toBeTruthy();
+    expect(screen.getByTestId("synthesis-limitations")).toBeTruthy();
+  });
+
+  it("citation chip links to the corresponding document row", async () => {
+    vi.stubGlobal("fetch", mockFetch({ __synthesis__: SYNTHESIS_OK }));
+    render(React.createElement(AgentRunResultPage));
+    await waitFor(() => {
+      expect(screen.getByTestId("synthesis-content")).toBeTruthy();
+    });
+    const chip = screen.getAllByTestId("citation-chip-d1")[0];
+    expect(chip).toBeTruthy();
+    expect(chip.getAttribute("data-cite-id")).toBe("d1");
+    fireEvent.click(chip);
+    // Row for d1 must exist in Section 1 (same page).
+    expect(screen.getByTestId("doc-row-d1")).toBeTruthy();
+  });
+
+  it("section with insufficient_evidence renders the label, not the content", async () => {
+    const insufficient = {
+      ...SYNTHESIS_OK,
+      sections: {
+        ...SYNTHESIS_OK.sections,
+        key_findings: [],
+        key_findings_insufficient_evidence: true,
+        techniques_identified: [],
+        techniques_identified_insufficient_evidence: true,
+      },
+    };
+    vi.stubGlobal("fetch", mockFetch({ __synthesis__: insufficient }));
+    render(React.createElement(AgentRunResultPage));
+    await waitFor(() => {
+      expect(screen.getByTestId("synthesis-content")).toBeTruthy();
+    });
+    expect(screen.getByTestId("synthesis-key-findings-insufficient").textContent).toBe(
+      "Insufficient evidence in the retrieved set",
+    );
+    expect(screen.getByTestId("synthesis-techniques-insufficient").textContent).toBe(
+      "Insufficient evidence in the retrieved set",
+    );
+    expect(screen.queryByTestId("synthesis-key-findings")).toBeNull();
+    expect(screen.queryByTestId("synthesis-techniques")).toBeNull();
+    // No confidence percentage anywhere on the synthesis section.
+    const synthSection = screen.getByTestId("synthesis-section");
+    expect((synthSection.textContent ?? "").toLowerCase()).not.toContain("confidence");
+  });
+
+  it("provider_unavailable shows the real error without fabricating sections", async () => {
+    const unavailable = {
+      status: "provider_unavailable",
+      model: null,
+      message: "tokenharbor: unreachable",
+      sections: null,
+      citation_validation: { kept: 0, dropped: [] },
+      generated_at: "2026-09-24T10:00:00+00:00",
+      _via: "main_platform",
+    };
+    vi.stubGlobal("fetch", mockFetch({ __synthesis__: unavailable }));
+    render(React.createElement(AgentRunResultPage));
+    await waitFor(() => {
+      expect(screen.getByTestId("synthesis-provider-unavailable")).toBeTruthy();
+    });
+    const box = screen.getByTestId("synthesis-provider-unavailable");
+    expect(box.textContent).toContain("tokenharbor: unreachable");
+    expect(screen.queryByTestId("synthesis-content")).toBeNull();
+    expect(screen.queryByTestId("synthesis-executive-summary")).toBeNull();
   });
 });
 

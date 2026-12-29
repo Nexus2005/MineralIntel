@@ -1,14 +1,15 @@
-"""Agent wizard: retrieval, grouping, and JSON pointer-file run store.
+"""Agent wizard: retrieval, grouping, synthesis, and JSON pointer-file run store.
 
-Phase 2 deliberately avoids new tables: each run is a small JSON pointer file
+Phases 2–3 deliberately avoid new tables: each run is a small JSON pointer file
 under ``data/runs/``. Documents are never denormalised into that file — only
-ids, filters, and timestamps — so the main platform database remains the single
-source of truth for evidence.
+ids, filters, timestamps, and (Phase 3) an optional ``synthesis`` key — so the
+main platform database remains the single source of truth for evidence.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -19,6 +20,14 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import REPO_ROOT
 from app.models import Document, DocumentEntity, Entity, Source
+from app.services.rag.llm import (
+    Completion,
+    LLMError,
+    LLMProvider,
+)
+from app.services.rag.llm import (
+    get_provider as _rag_get_provider,
+)
 
 RUNS_DIR = REPO_ROOT / "data" / "runs"
 
@@ -41,10 +50,32 @@ SOURCE_LABELS = {
 }
 
 NO_SYNTHESIS_NOTICE = (
-    "What this result does NOT show: This page presents only retrieved document "
-    "metadata and database grouping counts. It does not contain synthesized "
-    "findings, narrative conclusions, recommendations, trend charts, forecasts, "
-    "or any LLM-generated analysis. Those capabilities belong to later phases."
+    "What this result does NOT show: This page presents retrieved document "
+    "metadata, database grouping counts, and synthesis generated from the "
+    "retrieved documents only. It does not contain cross-source correlation "
+    "narratives, generated diagrams, forecasts, or PDF/DOCX export. Those "
+    "capabilities belong to later phases."
+)
+
+#: Whole evidence context budget (characters, proxy for provider input tokens).
+CONTEXT_CHAR_BUDGET = 24_000
+EXCERPT_CHAR_CAP = 800
+CITATION_PATTERN = re.compile(r"\[doc:([0-9a-fA-F-]{36})\]")
+SECTION_LIST_KEYS = ("key_findings", "techniques_identified", "institutions_and_sources")
+
+SYNTH_SYSTEM_PROMPT = (
+    "You are an evidence analyst. Use only the documents provided. "
+    "Cite every factual claim as [doc:<uuid>]. Do not invent sources, patents, "
+    "institutions, or numbers. If the evidence is insufficient for a section, "
+    "say so and stop. Respond with a single JSON object only — no markdown "
+    "fence, no commentary — with keys in this order: "
+    "executive_summary (string), "
+    "key_findings (array of {claim, citations}), "
+    "techniques_identified (array of {name, summary, citations}), "
+    "institutions_and_sources (array of {name, kind, citations} where kind is "
+    "\"institution\" or \"source\"), "
+    "limitations (string), "
+    "insufficient_evidence (boolean)."
 )
 
 
@@ -437,3 +468,454 @@ def document_type_counts(session: Session) -> dict[str, int]:
         select(Document.document_type, func.count()).group_by(Document.document_type)
     ).all()
     return {str(k): int(v) for k, v in rows}
+
+
+# ---- Phase 3: grounded synthesis over a run's retrieved documents ----
+
+
+def get_llm_provider() -> LLMProvider | None:
+    """Reuse the Intelligence Lab RAG provider (tokenharbor / deepseek)."""
+    return _rag_get_provider()
+
+
+def load_documents_for_synthesis(session: Session, run_id: str) -> list[dict[str, Any]]:
+    """Full evidence rows (with abstract) for the run's document ids, ranked."""
+    pointer = load_run(run_id)
+    ids = _ids_from_pointer(pointer)
+    if not ids:
+        return []
+    rows = session.scalars(
+        select(Document)
+        .options(joinedload(Document.source))
+        .where(Document.id.in_(ids))
+    ).all()
+    by_id = {str(doc.id): doc for doc in rows}
+    ordered: list[dict[str, Any]] = []
+    for raw in pointer.get("document_ids") or []:
+        doc = by_id.get(str(raw))
+        if doc is None:
+            continue
+        source = doc.source
+        year = str(doc.publication_date.year) if doc.publication_date else "unknown"
+        ordered.append(
+            {
+                "id": str(doc.id),
+                "title": doc.title or "(untitled)",
+                "document_type": doc.document_type or "unknown",
+                "year": year,
+                "source": source.name if source is not None else "unknown",
+                "abstract": doc.abstract or "",
+            }
+        )
+    return ordered
+
+
+def _evidence_block(doc: dict[str, Any]) -> str:
+    excerpt = str(doc.get("abstract") or "").strip()
+    if len(excerpt) > EXCERPT_CHAR_CAP:
+        excerpt = excerpt[:EXCERPT_CHAR_CAP] + "…"
+    if not excerpt:
+        excerpt = str(doc.get("title") or "(no abstract available)")
+    return (
+        f"[doc:{doc['id']}] {doc.get('title') or '(untitled)'} "
+        f"({doc.get('document_type', 'unknown')}, {doc.get('year', 'unknown')}, "
+        f"{doc.get('source', 'unknown')})\n{excerpt}"
+    )
+
+
+def build_evidence_context(documents: list[dict[str, Any]]) -> str:
+    """Bounded context; drop lowest-ranked whole documents until it fits."""
+    blocks: list[str] = []
+    total = 0
+    for doc in documents:
+        block = _evidence_block(doc)
+        projected = total + len(block) + (2 if blocks else 0)
+        if blocks and projected > CONTEXT_CHAR_BUDGET:
+            break
+        blocks.append(block)
+        total = projected
+        if total >= CONTEXT_CHAR_BUDGET:
+            break
+    return "\n\n".join(blocks)
+
+
+def build_synthesis_prompts(query: str, context: str) -> tuple[str, str]:
+    user = (
+        f"Query: {query}\n\n"
+        f"Evidence documents (each begins with its [doc:<uuid>] token — copy "
+        f"those tokens verbatim into citations):\n\n{context}\n\n"
+        "Return the JSON object only."
+    )
+    return SYNTH_SYSTEM_PROMPT, user
+
+
+def _try_parse_uuid(raw: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(raw)
+    except (ValueError, TypeError):
+        return None
+
+
+def _extract_json(text: str) -> dict[str, Any] | None:
+    """Parse a JSON object from raw model text, tolerating markdown fences."""
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^```(?:json)?\s*", "", candidate)
+        candidate = re.sub(r"\s*```$", "", candidate)
+    try:
+        data = json.loads(candidate)
+        if isinstance(data, dict):
+            return data
+    except json.JSONDecodeError:
+        pass
+    start = candidate.find("{")
+    end = candidate.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            data = json.loads(candidate[start : end + 1])
+            if isinstance(data, dict):
+                return data
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
+def _as_str(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _as_citation_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, dict) and isinstance(item.get("document_id"), str):
+            out.append(item["document_id"])
+    return out
+
+
+def _normalise_sections(raw: dict[str, Any]) -> dict[str, Any]:
+    findings: list[dict[str, Any]] = []
+    for item in raw.get("key_findings") if isinstance(raw.get("key_findings"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        findings.append(
+            {
+                "claim": _as_str(item.get("claim")),
+                "citations": _as_citation_list(item.get("citations")),
+            }
+        )
+    techniques: list[dict[str, Any]] = []
+    for item in (
+        raw.get("techniques_identified")
+        if isinstance(raw.get("techniques_identified"), list)
+        else []
+    ):
+        if not isinstance(item, dict):
+            continue
+        techniques.append(
+            {
+                "name": _as_str(item.get("name")),
+                "summary": _as_str(item.get("summary")),
+                "citations": _as_citation_list(item.get("citations")),
+            }
+        )
+    institutions: list[dict[str, Any]] = []
+    for item in (
+        raw.get("institutions_and_sources")
+        if isinstance(raw.get("institutions_and_sources"), list)
+        else []
+    ):
+        if not isinstance(item, dict):
+            continue
+        kind = _as_str(item.get("kind"))
+        if kind not in ("institution", "source"):
+            kind = "institution"
+        institutions.append(
+            {
+                "name": _as_str(item.get("name")),
+                "kind": kind,
+                "citations": _as_citation_list(item.get("citations")),
+            }
+        )
+    return {
+        "executive_summary": _as_str(raw.get("executive_summary")),
+        "key_findings": findings,
+        "techniques_identified": techniques,
+        "institutions_and_sources": institutions,
+        "limitations": _as_str(raw.get("limitations")),
+        "insufficient_evidence": bool(raw.get("insufficient_evidence")),
+    }
+
+
+def _validate_synthesis_citations(
+    sections: dict[str, Any], valid_ids: set[str]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Drop unknown citations and claims that end up with none. Service-enforced."""
+    dropped: list[str] = []
+    dropped_seen: set[str] = set()
+    kept_count = 0
+
+    def filter_ids(ids: list[str]) -> list[str]:
+        nonlocal kept_count
+        good: list[str] = []
+        for raw in ids:
+            parsed = _try_parse_uuid(str(raw))
+            cid = str(parsed) if parsed is not None else str(raw)
+            if cid in valid_ids:
+                if cid not in good:
+                    good.append(cid)
+                kept_count += 1
+            else:
+                if cid not in dropped_seen:
+                    dropped_seen.add(cid)
+                    dropped.append(cid)
+        return good
+
+    def clean_text(text: str) -> str:
+        def repl(match: re.Match[str]) -> str:
+            nonlocal kept_count
+            parsed = _try_parse_uuid(match.group(1))
+            cid = str(parsed) if parsed is not None else match.group(1)
+            if cid in valid_ids:
+                kept_count += 1
+                return match.group(0)
+            if cid not in dropped_seen:
+                dropped_seen.add(cid)
+                dropped.append(cid)
+            return ""
+
+        return CITATION_PATTERN.sub(repl, text)
+
+    findings_out: list[dict[str, Any]] = []
+    findings_dropped_all = bool(sections.get("key_findings"))
+    for item in sections.get("key_findings") or []:
+        citations = filter_ids(list(item.get("citations") or []))
+        if citations:
+            findings_dropped_all = False
+            findings_out.append(
+                {"claim": item.get("claim", ""), "citations": citations}
+            )
+        else:
+            # Claim without any valid citation is dropped (service rule).
+            pass
+
+    techniques_out: list[dict[str, Any]] = []
+    techniques_dropped_all = bool(sections.get("techniques_identified"))
+    for item in sections.get("techniques_identified") or []:
+        citations = filter_ids(list(item.get("citations") or []))
+        if citations:
+            techniques_dropped_all = False
+            techniques_out.append(
+                {
+                    "name": item.get("name", ""),
+                    "summary": item.get("summary", ""),
+                    "citations": citations,
+                }
+            )
+
+    institutions_out: list[dict[str, Any]] = []
+    institutions_dropped_all = bool(sections.get("institutions_and_sources"))
+    for item in sections.get("institutions_and_sources") or []:
+        citations = filter_ids(list(item.get("citations") or []))
+        if citations:
+            institutions_dropped_all = False
+            institutions_out.append(
+                {
+                    "name": item.get("name", ""),
+                    "kind": item.get("kind", "institution"),
+                    "citations": citations,
+                }
+            )
+
+    validated = {
+        "executive_summary": clean_text(str(sections.get("executive_summary") or "")),
+        "key_findings": findings_out,
+        "techniques_identified": techniques_out,
+        "institutions_and_sources": institutions_out,
+        "limitations": clean_text(str(sections.get("limitations") or "")),
+        "insufficient_evidence": bool(sections.get("insufficient_evidence")),
+    }
+    if findings_dropped_all:
+        validated["key_findings_insufficient"] = True
+    if techniques_dropped_all:
+        validated["techniques_identified_insufficient"] = True
+    if institutions_dropped_all:
+        validated["institutions_and_sources_insufficient"] = True
+
+    # Section-level insufficient flag when every citation in that section was dropped.
+    if findings_dropped_all and sections.get("key_findings"):
+        validated["key_findings"] = []
+    if techniques_dropped_all and sections.get("techniques_identified"):
+        validated["techniques_identified"] = []
+    if institutions_dropped_all and sections.get("institutions_and_sources"):
+        validated["institutions_and_sources"] = []
+
+    has_any = bool(
+        findings_out or techniques_out or institutions_out
+        or (validated["executive_summary"] and not validated["insufficient_evidence"])
+    )
+    had_list_items = bool(
+        sections.get("key_findings")
+        or sections.get("techniques_identified")
+        or sections.get("institutions_and_sources")
+    )
+    if not has_any and not validated["insufficient_evidence"] and had_list_items:
+        # Everything useful was fabricated away — do not present a hollow synthesis.
+        validated["insufficient_evidence"] = True
+
+    validation = {"kept": kept_count, "dropped": dropped}
+    return validated, validation
+
+
+def _finalize_sections_flags(sections: dict[str, Any]) -> dict[str, Any]:
+    """Attach per-section insufficient_evidence flags for the UI."""
+    out = {
+        "executive_summary": sections.get("executive_summary", ""),
+        "key_findings": list(sections.get("key_findings") or []),
+        "techniques_identified": list(sections.get("techniques_identified") or []),
+        "institutions_and_sources": list(sections.get("institutions_and_sources") or []),
+        "limitations": sections.get("limitations", ""),
+        "insufficient_evidence": bool(sections.get("insufficient_evidence")),
+    }
+    if sections.get("key_findings_insufficient"):
+        out["key_findings"] = []
+        out["key_findings_insufficient_evidence"] = True
+    if sections.get("techniques_identified_insufficient"):
+        out["techniques_identified"] = []
+        out["techniques_identified_insufficient_evidence"] = True
+    if sections.get("institutions_and_sources_insufficient"):
+        out["institutions_and_sources"] = []
+        out["institutions_and_sources_insufficient_evidence"] = True
+    return out
+
+
+async def synthesize_run(
+    run_id: str,
+    documents: list[dict[str, Any]],
+    grouping: dict[str, Any],
+    *,
+    provider: LLMProvider | None = None,
+) -> dict[str, Any]:
+    """One grounded, cited synthesis for a run. Max two provider calls."""
+    generated_at = _utc_now().isoformat()
+    query = str(grouping.get("query") or "")
+    valid_ids = {str(d.get("id")) for d in documents if d.get("id")}
+
+    if provider is None:
+        provider = get_llm_provider()
+
+    if not documents:
+        return {
+            "status": "insufficient_evidence",
+            "model": None,
+            "message": "No retrieved documents in this run, so synthesis is impossible.",
+            "sections": {
+                "executive_summary": "",
+                "key_findings": [],
+                "techniques_identified": [],
+                "institutions_and_sources": [],
+                "limitations": "No documents were retrieved for this run.",
+                "insufficient_evidence": True,
+            },
+            "citation_validation": {"kept": 0, "dropped": []},
+            "generated_at": generated_at,
+        }
+
+    if provider is None:
+        return {
+            "status": "provider_unavailable",
+            "model": None,
+            "message": "LLM provider is not configured or failed to initialise.",
+            "sections": None,
+            "citation_validation": {"kept": 0, "dropped": []},
+            "generated_at": generated_at,
+        }
+
+    context = build_evidence_context(documents)
+    system_prompt, user_prompt = build_synthesis_prompts(query, context)
+
+    raw_text: str | None = None
+    model_name: str | None = None
+    last_error: str | None = None
+
+    for attempt in range(2):  # once + one retry; no loops beyond that
+        try:
+            completion: Completion = provider.complete(
+                system=system_prompt,
+                user=user_prompt if attempt == 0 else user_prompt + STRICT_RETRY_SUFFIX,
+                max_tokens=1200,
+            )
+        except LLMError as exc:
+            last_error = str(exc)
+            break
+        raw_text = completion.text
+        model_name = completion.model
+        parsed = _extract_json(raw_text)
+        if parsed is not None:
+            sections_raw = _normalise_sections(parsed)
+            sections, validation = _validate_synthesis_citations(sections_raw, valid_ids)
+            sections = _finalize_sections_flags(sections)
+            if sections.get("insufficient_evidence"):
+                status = "insufficient_evidence"
+            elif not (
+                sections.get("key_findings")
+                or sections.get("techniques_identified")
+                or sections.get("institutions_and_sources")
+                or sections.get("executive_summary")
+            ):
+                status = "insufficient_evidence"
+                sections["insufficient_evidence"] = True
+            else:
+                status = "synthesized"
+            return {
+                "status": status,
+                "model": model_name,
+                "sections": sections,
+                "citation_validation": validation,
+                "generated_at": generated_at,
+            }
+
+    if last_error is not None and raw_text is None:
+        return {
+            "status": "provider_unavailable",
+            "model": model_name,
+            "message": f"AI provider error: {last_error}",
+            "sections": None,
+            "citation_validation": {"kept": 0, "dropped": []},
+            "generated_at": generated_at,
+        }
+
+    return {
+        "status": "unparsable_model_output",
+        "model": model_name,
+        "message": "Model output was not valid JSON after one retry.",
+        "raw": raw_text or "",
+        "sections": None,
+        "citation_validation": {"kept": 0, "dropped": []},
+        "generated_at": generated_at,
+    }
+
+
+STRICT_RETRY_SUFFIX = (
+    "\n\nYour previous reply was not a single valid JSON object. "
+    "Reply again with ONLY the JSON object (no markdown, no prose)."
+)
+
+
+def persist_synthesis(run_id: str, synthesis: dict[str, Any]) -> dict[str, Any]:
+    """Attach (or overwrite) the synthesis key on the run pointer file."""
+    pointer = load_run(run_id)
+    pointer["synthesis"] = synthesis
+    save_run(pointer)
+    return pointer
+
+
+def load_synthesis(run_id: str) -> dict[str, Any] | None:
+    pointer = load_run(run_id)
+    synth = pointer.get("synthesis")
+    if isinstance(synth, dict):
+        return synth
+    return None

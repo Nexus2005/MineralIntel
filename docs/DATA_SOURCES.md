@@ -130,6 +130,163 @@ supplementary-component DOIs such as `10.1021/acsami.6c02211.s001` — these mus
 
 ---
 
+## 7. Lens.org Patents — patent evidence source (VERIFIED)
+
+| Field | Value |
+|---|---|
+| Base URL | `https://api.lens.org/patent/search` (POST) |
+| Auth | `Authorization: Bearer <token>` header (POST) — **trial token approved Sep 21 → Oct 6, 2026** |
+| Format | JSON, Elasticsearch-style query DSL |
+| Docs | https://docs.api.lens.org/request-patent.html |
+
+**Verified live (2026-09-22) with the project's trial token** ("Patent API - Trial",
+approved trials: Patent Search + Patent Aggregation APIs):
+
+| Check | Observed |
+|---|---|
+| `POST /patent/search` + Bearer header | **200 OK** |
+| Rate-limit headers | `x-rate-limit-remaining-request-per-minute = 9` (i.e. **10 req/min**), `…per-month = 999` (**1,000/month**), `…record-per-month = 99997` (**100,000 records/month**) |
+| Response envelope | `{"total": 106, "max_score": …, "data": [...], "results": …}` — records under **`data`** |
+| India lithium query | `total: 106` (title/abstract match + `jurisdiction: IN` filter) |
+| Offset pagination | `"from": 2` returned the next slice correctly |
+| Landing page | `https://www.lens.org/lens/patent/063-229-537-064-153` → **200** (hyphenated `lens_id`) |
+
+### Request structure used by the connector
+
+```json
+{
+  "query": {"bool": {"must": [{"bool": {"should": [
+      {"match": {"title": "lithium ion battery recycling"}},
+      {"match": {"abstract": "lithium ion battery recycling"}}
+  ]}}],
+  "filter": [{"term": {"jurisdiction": "IN"}}]}},
+  "size": 50, "from": 0,
+  "sort": [{"date_published": "desc"}],
+  "include": ["lens_id", "biblio.publication_reference", "biblio.invention_title",
+              "biblio.parties", "abstract", "date_published", "jurisdiction",
+              "doc_number", "kind", "publication_type"]
+}
+```
+
+Field paths verified on the wire: `lens_id` (`063-229-537-064-153`),
+`jurisdiction`, `doc_number`, `kind`, `date_published`, `publication_type`,
+`biblio.invention_title[].text`, `biblio.parties.applicants[].extracted_name.value`,
+`abstract[].text`.
+
+### Behaviour rules (connector: `backend/app/services/ingestion/lens.py`)
+
+* **Quota discipline:** trial plan is 10 req/min and 1,000 req/month, so the
+  connector floors the request interval at **6.5 s** (config cannot lower it) and
+  treats 429 as retryable, honouring `x-rate-limit-retry-after-seconds`.
+* **HTTP 404 means "no results"** (documented on the Getting Started page) — an
+  empty page, never an error. 400/401/403/415 are permanent; 5xx transient.
+* **Abstracts are frequently missing** for Indian applications (live probe: 0 of 2
+  recent records had one) — recorded as a note; never invented.
+* `patent_number` stored as `<jurisdiction>-<doc_number>` (e.g. `IN-202431039149`);
+  `source_url` is the public landing page (a website hit, costing no API quota).
+* Offset pagination caps at **10,000** (`from + size`); the connector stops there
+  instead of erroring. Deeper paging would need scroll, which a run never reaches.
+* Lens **requires visible attribution** wherever its data is displayed — stored in
+  the `attribution` column of every ingested record.
+
+---
+
+## 8. EPO Open Patent Services (OPS) — second patent source (VERIFIED)
+
+| Field | Value |
+|---|---|
+| Auth | `POST https://ops.epo.org/3.2/auth/accesstoken` (OAuth2 client-credentials) |
+| Search | `GET https://ops.epo.org/3.2/rest-services/published-data/search?q=<CQL>&Range=<b>-<e>` |
+| Enrichment | `GET /3.2/rest-services/published-data/publication/docdb/{CC}.{NUM}.{KIND}/biblio,abstract` |
+| Account | "European Patent Office as a Non-paying user" (EPO Fair use charter applies) |
+| Docs | https://developers.epo.org/ · connector: `backend/app/services/ingestion/epo_ops.py` |
+
+**Verified live (2026-09-22)** with the project's consumer key/secret:
+
+| Check | Observed |
+|---|---|
+| Token request (Basic key:secret, `grant_type=client_credentials`) | **200**, `token_type: Bearer`, `expires_in: 1199`, `api_product_list: ["ops-prod"]` |
+| CQL search `ti="lithium ion battery"`, `Range=1-3` | **200**, `total-result-count=59025`, `publications-count=3` |
+| Enrichment `biblio,abstract` for `EP.4807797.A1` | **200**, 21,009 bytes |
+| Throttling header | `x-throttling-control: overloaded (images=green:50, inpadoc=green:30, other=green:1000, retrieval=green:50, search=green:5)` |
+| Invalid CQL | **400** with `<fault><code>CLIENT.CQLSyntax</code><message>…</message></fault>` |
+
+### The two-call shape is the important discovery
+
+**An OPS search response contains no title and no abstract.** It returns only
+publication references:
+
+```xml
+<ops:biblio-search total-result-count="59025" publications-count="3">
+  <ops:search-result>
+    <ops:publication-reference system="ops.epo.org" family-id="98981463">
+      <document-id document-id-type="docdb">
+        <country>EP</country><doc-number>4807797</doc-number><kind>A1</kind>
+      </document-id>
+    </ops:publication-reference>
+  </ops:search-result>
+</ops:biblio-search>
+```
+
+Everything a document row needs (title, abstract, applicants, inventors,
+classifications, date) comes from the second call, verified on the wire:
+
+| Value | Exact XML path |
+|---|---|
+| Identity | `exchange-document[@country][@doc-number][@kind][@family-id]` |
+| Title | `invention-title` (with `lang`; real records carried **de, fr and en**) |
+| Abstract | `abstract[@lang]` → paragraph children |
+| Applicants | `applicant-name/name` |
+| Inventors | `inventor-name/name` |
+| Publication date | `publication-reference/document-id[@document-id-type='docdb']/date` → **`20260916`** |
+| Classifications | `classifications-ipcr/classification-ipcr/text` |
+
+So **a run of N records costs `1 + N` API calls.** That is stated in the
+connector docstring, in the source's registry `note`, and it is why the default
+`EPO_OPS_PAGE_SIZE` is 25 rather than 100.
+
+### Behaviour rules
+
+* **The token is cached** for its ~20-minute lifetime (minus a 60 s safety
+  margin), so one run makes one token request — not one per record.
+* **English is preferred, never assumed.** Real records return the title in
+  several languages; the mapper picks `lang="en"` and, when only a non-English
+  title exists, keeps the source's own wording and records a note saying so.
+* **A record with no title is refused**, not stored titleless and not given a
+  fabricated title — `map_record` raises a permanent error naming the docdb id.
+* **Parse from bytes, not `Response.text`.** OPS declares UTF-8 in the XML prolog
+  while the HTTP charset header is unreliable; decoding via `.text` turned
+  `MATÉRIAU` into `MAT?RIAU` during verification.
+* **404 is overloaded**: on search it is OPS's documented "empty result set for
+  the supplied query" (an empty page, not an error); on a publication it means
+  the document is not in OPS, which is recorded as `unavailable` and refused at
+  map time.
+* **XML faults are parsed**, so a rejected query reports `CLIENT.CQLSyntax`
+  instead of a generic 400.
+* **Fair use:** the account is a non-paying user, so the connector floors its
+  request interval at 1.0 s and treats 429 as retryable. OPS data may be used in
+  a product but may not be redistributed *as such* — the platform stores
+  metadata plus a link, never bulk raw downloads. Attribution is stored on every
+  record.
+
+### Query form (CQL)
+
+```text
+(ti="lithium ion battery" or ab="lithium ion battery") and pn=EP
+```
+
+The `ti=`/`ab=` title-or-abstract form and the `pn=` publication-number prefix
+are the documented CQL constructs. Live-verified on 2026-09-22: the plain
+`ti="…"` form, the search/enrichment endpoints, the fault shape and the
+throttling header. **The combined `or`/`and pn=` expression could not be
+re-verified live** because DNS resolution for `ops.epo.org` failed after the
+first probes (an unresolved network fault: `getaddrinfo` failed for every host,
+including Cloudflare, at that moment). If the expression is rejected, the run
+fails with a clear permanent `CLIENT.CQLSyntax` error rather than returning
+silently wrong data.
+
+---
+
 ## Explicit non-sources (not integrated)
 
 - PATENTSCOPE / patent registers: the interface terms must be reviewed before automated

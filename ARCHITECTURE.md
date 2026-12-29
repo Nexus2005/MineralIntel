@@ -28,7 +28,7 @@ by hand and no path is assumed:
 
 ```
 run.ps1   (run.cmd wraps it for cmd.exe / double-click)
-  setup · migrate · dev · start · stop · status · test · logs · ingest · help
+  setup · migrate · dev · start · stop · status · test · logs · ingest · extract · help
 ```
 
 State lives in `.run/` (pid files + logs, gitignored). Two behaviours are deliberate
@@ -42,6 +42,26 @@ because they caused real failures during development:
 External commands go through `Invoke-Native`, which scopes `$ErrorActionPreference` to
 `Continue` for the duration of the call: alembic logs to **stderr**, and under a global
 `Stop` preference PowerShell treats that as a terminating `NativeCommandError`.
+
+## Entity linking (Phase 5)
+
+Entities are extracted by **dictionary matching**, not an LLM, so every link is
+reproducible and carries verbatim evidence:
+
+- The gazetteer is the `entities` table itself: canonical names + `aliases`,
+  longest surface form first, case-insensitive whole-word boundaries, ambiguous
+  element symbols (`li`, `co`, `sn`, …) excluded as stop forms.
+- Every `document_entities` row stores the verbatim span (`evidence_text`),
+  where it came from (`evidence_location` = `title` | `abstract`),
+  `extraction_method = 'dictionary'`, `mention_type = 'explicit'`, and a
+  per-type confidence prior (mineral 0.9 → institution/project 0.7).
+- Links are unique per `(document, entity, field)`; a document mentioning
+  lithium five times in one abstract yields **one** link whose evidence is the
+  first span. Same-transaction duplicates are caught by scanning `session.new`
+  (the session runs `autoflush=False`, so a SELECT alone cannot see pending
+  inserts — this produced a real `UniqueViolation` before the fix).
+- Extraction runs over `pending` documents only and marks them `processed`; a
+  mention count of zero is an honest zero, not an error.
 
 ## Stack (locked for MVP)
 
@@ -85,11 +105,11 @@ backend/app/
   repositories/           DB access layer              (Phase 1+)
   services/ingestion/     SourceConnector + OpenAlex   (Phase 2)
   services/processing/    normalize, dedupe, parse     (Phase 3)
-  services/entity_linking/ extract, resolve, link      (Phase 3)
+  services/entity_linking/ dictionary gazetteer match (Phase 5)
   services/search/        FTS queries                  (Phase 4)
-  services/graph/         edge traversal               (Phase 4)
+  services/graph/         edge traversal               (Phase 8)
   services/rag/           retrieval + citation checks  (Phase 8)
-  workers/                job runner + CLI entrypoints (Phase 2)
+  workers/                job runner + CLI entrypoints (ingest, extract_entities)
   tests/                  pytest
 ```
 

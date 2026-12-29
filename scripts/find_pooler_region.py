@@ -40,7 +40,9 @@ import os
 
 import psycopg
 
-PROJECT_REF = "svpiagqrbiodngbeuaad"
+import sys
+
+PROJECT_REF = os.environ.get("SUPABASE_PROJECT_REF", "").strip()
 DATABASE = "postgres"
 
 # Supabase's pooler runs in AWS regions. "aws-0"/"aws-1" are the two host prefixes in
@@ -98,6 +100,12 @@ def probe(combo: tuple[str, str, int]) -> tuple[str, int, str]:
 
 
 def main() -> int:
+    if not PROJECT_REF:
+        print("Set SUPABASE_PROJECT_REF (and SUPA_PW) in your environment first.", file=sys.stderr)
+        return 2
+    if "SUPA_PW" not in os.environ:
+        print("Set SUPA_PW in your environment first.", file=sys.stderr)
+        return 2
     combos = [
         (prefix, region, port)
         for region in REGIONS

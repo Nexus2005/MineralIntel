@@ -249,6 +249,33 @@ def test_pagination_follows_the_cursor(session):
     assert result.records_created == 3
 
 
+def test_max_records_caps_fetched_and_trims_the_final_page(session):
+    """The record budget ends the run and shrinks the last page's request.
+
+    Without it ``--limit 50`` with a 100-record page size stored double what
+    the caller asked for (and overspent quota).
+    """
+    connector = FakeConnector(
+        [
+            page([record(f"m{i}") for i in range(100)], next_cursor="C2"),
+        ]
+    )
+    runner = IngestionRunner(
+        session,
+        connector,
+        page_size=100,
+        max_pages=10,
+        max_records=50,
+        sleep=lambda _s: None,
+    )
+
+    result = runner.run(config={"test": MARKER})
+
+    assert result.records_fetched == 50
+    assert result.records_created == 50
+    assert result.status == "succeeded"
+
+
 def test_source_row_records_config_and_last_ingested_at(session):
     run(session, [page([record("cfg")])])
 

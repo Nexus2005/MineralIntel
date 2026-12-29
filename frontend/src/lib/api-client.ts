@@ -79,4 +79,63 @@ export async function apiPost<T>(
   }
 }
 
+/** PATCH JSON to a backend endpoint with the same honest error wrapper. */
+export async function apiPatch<T>(
+  path: string,
+  payload: unknown,
+): Promise<ApiResult<T>> {
+  const url = `${API_BASE_URL}${path}`;
+  try {
+    const response = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
+    const body = await parseBody<T>(response);
+    return {
+      ok: response.ok,
+      status: response.status,
+      data: body,
+      error: response.ok ? null : detailOf(body, response.status),
+    };
+  } catch (cause) {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error:
+        cause instanceof Error
+          ? cause.message
+          : "Request failed before receiving a response",
+    };
+  }
+}
+
+/** DELETE a backend endpoint; the response body is returned when there is one. */
+export async function apiDelete<T>(path: string): Promise<ApiResult<T>> {
+  const url = `${API_BASE_URL}${path}`;
+  try {
+    const response = await fetch(url, { method: "DELETE", cache: "no-store" });
+    const body = await parseBody<T>(response);
+    return {
+      ok: response.ok,
+      status: response.status,
+      data: body,
+      error: response.ok ? null : detailOf(body, response.status),
+    };
+  } catch (cause) {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error:
+        cause instanceof Error
+          ? cause.message
+          : "Request failed before receiving a response",
+    };
+  }
+}
+
 export const API_BASE = API_BASE_URL;
+

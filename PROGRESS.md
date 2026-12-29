@@ -4,7 +4,7 @@ Persistent phase log. **This file is the project's memory.** Paste it at the sta
 new AI coding session so context is never lost. Never mark a phase complete without pasted
 real command output as evidence.
 
-Project root: `C:\Users\Omkar Ahirrao\Desktop\Critical Minerals`
+Project root: `<project-root>`
 Repo: local git repo rooted at the project folder (self-contained; the parent home-folder
 repo is deliberately untouched).
 
@@ -17,9 +17,9 @@ repo is deliberately untouched).
 | OS / shell | Windows, PowerShell **5.1** (build 26100) · `cmd` · Git Bash available |
 | Python | **3.11.9** — `C:\Program Files\Python311\python.exe` (`py` resolves to it) |
 | Node / npm | **v24.13.0** / **11.6.2** (pnpm 10.x and yarn also present) |
-| Git | 2.52.0.windows.1 · identity `Omkar Ahirrao <omkarahirrao2005@gmail.com>` |
+| Git | 2.52.0.windows.1 |
 | PostgreSQL | **native 18.1**, service `postgresql-x64-18` **Running**, port **5432** accepting connections, `psql`/`initdb`/`pg_ctl` on PATH |
-| Supabase DB | project `svpiagqrbiodngbeuaad`, **PostgreSQL 17.6**, reached over IPv4 via the Supavisor pooler at **`aws-0-ap-southeast-2.pooler.supabase.com:5432`** (Singapore). User `postgres.<project-ref>`. Migrations applied and verified |
+| Supabase DB | project `<project-ref>`, **PostgreSQL 17.6**, reached over IPv4 via the Supavisor pooler at **`aws-0-<region>.pooler.supabase.com:5432`**. User `postgres.<project-ref>`. Migrations applied and verified |
 | Supabase Storage | reachable over HTTPS, authenticated (`/storage/v1/version` -> 1.73.1). Reserved for captured documents |
 | OpenAlex | free API key **present and verified**: `X-RateLimit-Limit = 10000`, `X-RateLimit-Limit-USD = 1`, 10 credits ($0.0001) per list call -> **~1000 filtered list calls/day** (vs ~100 unauthenticated) |
 | Docker | CLI 29.2.1, engine **running**. Container `mineralintel-db` = PostgreSQL **15.19** on host port **5433** (volume `criticalminerals_pgdata`) — this is the verified local dev database |
@@ -260,7 +260,7 @@ Proven that `.env` resolution is cwd-independent (repo-root `.env` loaded while 
 
 ### Decisions
 - **Repo root = the project folder itself**, so `git init` here does not add files to the
-  ambient repo rooted at `C:\Users\Omkar Ahirrao` (which tracks the entire user profile).
+  ambient repo rooted at `<home-dir>` (which tracks the entire user profile).
 - **`pyproject.toml` must declare `[build-system]`** (`setuptools>=68`). Without it,
   `pip install -e .` fails on this machine:
   *"uses a build backend that is missing the 'build_editable' hook"* — global setuptools is
@@ -377,7 +377,7 @@ $ curl.exe /api/v1/health/db -> identical payload (verified via both clients)
   silently dropped packets made Alembic hang indefinitely inside `psycopg`'s `select()`
   instead of failing fast. Diagnosed with `faulthandler.dump_traceback_later`.
 - **Supabase direct DB connections cannot work from this machine.** `db.<ref>.supabase.co`
-  resolves to **IPv6 only** (`2406:da1c:...`, no A record) and this machine has no IPv6 route
+  resolves to **IPv6 only** (`<ipv6-prefix>`, no A record) and this machine has no IPv6 route
   (`WinError 10051 network is unreachable`). The confirmed working alternative is the
   Supavisor **pooler** over IPv4 with username `postgres.<project-ref>`; the correct region
   must be copied from the dashboard (Connect -> Session pooler), since guessing the region
@@ -423,14 +423,14 @@ frontend per the locked stack.
 The connection string Supabase's dashboard hands out is the **direct** one:
 
 ```
-postgresql://postgres:[YOUR-PASSWORD]@db.svpiagqrbiodngbeuaad.supabase.co:5432/postgres
+postgresql://postgres:[YOUR-PASSWORD]@db.<project-ref>.supabase.co:5432/postgres
 ```
 
 **That string cannot work on this machine.** `db.<ref>.supabase.co` resolves to **IPv6 only**
-(`2406:da1c:16f1:f600:392a:12c3:1162:8388`, no A record) and there is no IPv6 route here
+(`<ipv6-address>`, no A record) and there is no IPv6 route here
 (`WinError 10051 network is unreachable`). The dashboard also does not surface the pooler
 region in that panel, so guessing it is a trap: probing the wrong regions returns
-`FATAL: (ENOTFOUND) tenant/user postgres.svpiagqrbiodngbeuaad not found`, which looks like a
+`FATAL: (ENOTFOUND) tenant/user postgres.<project-ref> not found`, which looks like a
 credential failure but is actually a *wrong-host* failure.
 
 Rather than ask for the right string, the region was **discovered by probing** 80
@@ -507,3 +507,199 @@ against a mocked HTTP layer.
 
 `scripts/find_pooler_region.py` is kept in the repo: it documents how the region was found
 and can re-verify the connection if the project ever moves.
+
+---
+
+## Phase — Sources expansion + Lens.org Patents connector (2026-09-21/22)
+
+**Status: complete (verified)**
+
+Objective: continue from the crashed session — wire the obtained Lens.org trial token
+(Patent Search + Patent Aggregation APIs, approved Sep 21 → Oct 6 2026) into a real
+connector, make the sources UI select among *all* connectors, and extend the CLI.
+
+### Completed
+- **Live API verification first** (project rule: verify before coding). Two probes with the
+  trial token against `POST https://api.lens.org/patent/search`:
+  - `Authorization: Bearer <token>` → 200 OK; quota headers observed:
+    **10 requests/minute**, **1,000 requests/month**, **100,000 records/month**.
+  - Response envelope is `{"total": ..., "data": [...]}` — records under **`data`**.
+  - Field paths confirmed on the wire: `lens_id`, `jurisdiction`, `doc_number`, `kind`,
+    `date_published`, `publication_type`, `biblio.invention_title[].text`,
+    `biblio.parties.applicants[].extracted_name.value`, `abstract[].text`.
+  - Offset pagination (`"from": 2`) verified; landing page
+    `https://www.lens.org/lens/patent/{lens_id}` verified 200 (hyphenated id).
+  - India lithium query: `total = 106` → then 1,274 with a broader battery query.
+- `backend/app/services/ingestion/lens.py` — new `LensPatentConnector`:
+  Elasticsearch-style bool query (`should` over title/abstract + optional
+  `jurisdiction` term filter), `include` field projection, offset pagination capped at
+  10,000, throttle floored at 6.5 s (trial quota 10 req/min — config cannot lower it),
+  **HTTP 404 = "no results"** (documented Lens semantics → empty page, not an error),
+  429 retryable with `x-rate-limit-retry-after-seconds` honoured, 400/401/403/415
+  permanent, 5xx transient. Mapping: `document_type='patent'`,
+  `patent_number = <jurisdiction>-<doc_number>` (e.g. `IN-202431039149`), `source_url`
+  = public landing page, honest notes for missing abstract/applicant/date — nothing
+  invented. Discovered empirically: the mapper and parser functions are shared utilities.
+- `backend/app/core/config.py` + `.env` + `.env.example` — `LENS_API_TOKEN`,
+  `LENS_REQUEST_INTERVAL_SECONDS=6.5` added and wired through Settings.
+- `backend/app/services/ingestion/registry.py` — `lens` registered as the 7th source
+  (between `semantic_scholar` and `arxiv`; label "Lens Patents",
+  `document_type='patent'`, env var `LENS_API_TOKEN`), builder `country` →
+  jurisdiction filter.
+- `backend/app/tests/test_lens_connector.py` — 17 new tests (request shape, Bearer
+  auth, envelope parsing, pagination stop, offset cap, mapping/provenance, missing
+  abstract → note, 404-empty, 429 retry_after, permanent vs transient classification,
+  throttle floor + sleep, query required). `test_new_connectors.py` updated 6 → 7 sources.
+- `backend/app/workers/ingest.py` — CLI `--source` accepts every registry key
+  (`SOURCE_KEYS`); dry-run prints the source, its idempotency filter/query and maps
+  the first page; real runs compute `max_pages` from the page size.
+- `frontend/src/app/sources/page.tsx` — the ingestion form now offers a real **source
+  selector** (fed by `/api/v1/ingestion/sources` with per-source configured status,
+  unconfigured options disabled and labelled) instead of the hardcoded OpenAlex-only
+  form; a new **Connector catalog** table shows every source with configured/status
+  and note; 503 errors surface the backend's "which env var is missing" message verbatim.
+- `frontend/src/lib/types.ts` — `SourceStatusRow`, `IngestionSourcesResponse` types.
+- `docs/DATA_SOURCES.md` — section 7 added with the full verified Lens.org contract.
+
+### Verified tests (real output)
+```
+$ backend\.venv\Scripts\python.exe -m pytest app\tests\test_lens_connector.py app\tests\test_new_connectors.py -q
+46 passed in 9.14s
+
+$ live dry-run (real Lens API, IN jurisdiction, 1 request):
+total upstream: 1274 | page records: 50
+  id 030-642-849-299-850 | IN-202547075174 | 2025-09-05 | abstract: none (noted)
+  id 063-229-537-064-153 | IN-202431039149 | 2024-05-31 | applicant JADAVPUR UNIV
+```
+
+### Decisions
+- **Patent Search API now; Aggregation API later.** The trial covers both, but search
+  is what ingestion needs; aggregation endpoints (`/patent/aggregate`) can be added to
+  the same connector without a new credential.
+- **6.5-second throttle floor is a connector invariant, not a tunable** — the trial's
+  10 req/min is cumulative per minute and a runaway run would burn the 1,000-request
+  monthly budget in under two hours.
+- **404-as-empty is a Lens quirk worth a test** — most APIs treat 404 as a routing
+  failure; here it is a documented "no results" and must not fail a job.
+- **The frontend source selector is driven by the backend's live status endpoint** so a
+  missing credential greys the option out with the exact variable name — the UI can
+  never offer a run that would only end in a 503.
+
+### Next task
+Run a small real Lens ingestion through the API/CLI into Supabase and verify the
+records + counters end-to-end; then continue the dashboard corrections and the
+remaining UI-reference alignments from the prior session's plan (brand images under
+`frontend/public/brand/`).
+
+---
+
+## Phase — EPO OPS second patent source (2026-09-22)
+
+**Status: complete, with one live re-check outstanding (network outage)**
+
+Objective: wire the EPO Open Patent Services consumer key/secret that was supplied
+into a real second patent source, following the project's verify-before-coding rule.
+
+### Completed
+- **Live verification first.** OAuth2 client-credentials against
+  `POST https://ops.epo.org/3.2/auth/accesstoken` with Basic key:secret returned
+  **200** (`token_type: Bearer`, `expires_in: 1199`, `api_product_list: ["ops-prod"]`).
+  CQL search returned **200** with `total-result-count=59025`; the
+  `biblio,abstract` publication call returned **200** (21 KB) for `EP.4807797.A1`.
+- **The load-bearing discovery:** an OPS *search* response contains **no title and
+  no abstract** — only publication references (`country`/`doc-number`/`kind`). A
+  second per-record call is therefore mandatory. A run of N records costs **1 + N**
+  requests; this is documented in the connector, the registry note, the env file
+  and `docs/DATA_SOURCES.md`, and is why the default page size is 25.
+- `backend/app/services/ingestion/epo_ops.py` — new `EpoOpsConnector`:
+  cached bearer token (one token per run, refreshed 60 s before expiry), CQL
+  query builder (`(ti="…" or ab="…") and pn=<CC>`), search + `biblio,abstract`
+  enrichment, XML parsing **from bytes** (the HTTP charset mojibaked `MATÉRIAU`
+  into `MAT?RIAU`), English-title preference with a note when only a non-English
+  title exists, IPCR classifications, docdb-based identifiers, and a refusal to
+  store a titleless patent. Error classification: XML faults parsed (so a bad
+  query reports `CLIENT.CQLSyntax`), 400/401/403/415 permanent, 5xx transient,
+  429 retryable, and **404 treated as OPS's documented "empty result" on search**
+  while a 404 publication is recorded `unavailable`.
+- `backend/app/core/config.py` + `.env` + `.env.example` — `EPO_OPS_CONSUMER_KEY`,
+  `EPO_OPS_CONSUMER_SECRET`, `EPO_OPS_REQUEST_INTERVAL_SECONDS`,
+  `EPO_OPS_PAGE_SIZE` added and wired through Settings.
+- `backend/app/services/ingestion/registry.py` — `epo_ops` registered as the 8th
+  source (`document_type='patent'`, both env vars named in the spec, a builder
+  that refuses a half-configured credential pair).
+- `backend/app/services/ingestion/runner.py` — **bug fixed:** the job error log
+  used `record.get("id")`, which is `null` for Lens (`lens_id`) and EPO
+  (`doc_number`) records, so a failure there could not be investigated. Replaced
+  with a `_record_hint()` lookup across the known upstream identifier keys.
+
+- `backend/app/tests/test_epo_ops_connector.py` — 27 new tests using trimmed
+  copies of the **real** captured XML (including the `ops:`/`exchange` namespace
+  split and the de/fr/en title stack): CQL shape and quote-stripping, Basic-auth
+  token request + caching proof, `1 + N` request-count proof, docdb URL
+  construction, Range header, enrichment off-switch, English-title preference,
+  missing abstract, malformed XML classified as permanent, titleless-record
+  refusal, 404-as-empty (search) and 404-as-unavailable (publication), fault-code
+  surfacing, permanent-vs-transient classification, throttle floor and sleep,
+  page-size cap, and credential non-leakage in `describe_config`.
+- `backend/app/tests/test_new_connectors.py` — registry assertions updated to
+  eight sources, with `epo_ops` added to the dispatch test.
+- `backend/app/workers/ingest.py` — `--country` help now names the EPO meaning;
+  the CLI already accepts every registry key, so `--source epo_ops` works with no
+  further change.
+- `frontend/src/app/sources/page.tsx` — CLI hint now shows both patent sources and
+  states EPO's per-record request cost. (The selector and connector-catalog table
+  are driven by `/api/v1/ingestion/sources`, so EPO OPS appears with live status
+  without further UI work.)
+- `docs/DATA_SOURCES.md` — section 8 added with the full verified EPO contract,
+  the XML paths, and the `1 + N` cost model.
+
+### Verified tests (real output)
+```
+$ .venv\Scripts\python.exe -m pytest app\tests\test_epo_ops_connector.py app\tests\test_lens_connector.py app\tests\test_new_connectors.py app\tests\test_ingestion_runner.py app\tests\test_ingestion_api.py -q
+74 passed, 21 skipped in 18.86s   <- skips are DB-backed tests: Supabase unreachable during the DNS outage
+
+$ .venv\Scripts\python.exe "$env:TEMP\registry_check.py"
+registered: ('openalex', 'semantic_scholar', 'lens', 'epo_ops', 'arxiv', 'cordis', 'data_gov_in', 'kaggle')
+  OK  epo_ops   EPO OPS   -> patent
+epo_ops connector: EpoOpsConnector
+  cql   : (ti="lithium ion battery" or ab="lithium ion battery") and pn=EP
+  config: {'page_size': 25, 'enrich': True, 'request_interval_seconds': 1.0, 'credentials_configured': True}
+
+$ .venv\Scripts\python.exe -m app.workers.ingest --help
+  --source {openalex,semantic_scholar,lens,epo_ops,arxiv,cordis,data_gov_in,kaggle}
+```
+
+### Two real bugs the new tests caught (both fixed in the connector)
+1. **CQL quote-stripping left double spaces** — `lithium "ion" battery` produced
+   `lithium  ion  battery` in the query string. Fixed by collapsing whitespace.
+2. **Malformed XML escaped as an untyped parser error** — a payload that is not
+   well-formed will never parse on a retry, so `parse_document` now raises
+   `PermanentSourceError` naming the reason instead of leaking `ParseError`.
+
+### Known issue / outstanding verification
+* **DNS failed for every host mid-session** (`getaddrinfo` failed for
+  `ops.epo.org`, `api.lens.org`, `api.openalex.org` and even
+  `cloudflare-dns.com`), so the combined `(ti="…" or ab="…") and pn=EP` CQL
+  expression could not be re-verified live after the first successful probes.
+  The plain `ti="…"` search, both endpoints, the fault shape and the throttling
+  header **were** verified live. If the combined expression is rejected, the run
+  fails loudly with a permanent `CLIENT.CQLSyntax` error naming the code — it
+  cannot silently return wrong data. Re-run
+  `python -m app.workers.ingest --source epo_ops --query "lithium ion battery" --country EP --limit 2 --dry-run`
+  once DNS is healthy to close this out.
+
+### Decisions
+- **Two patent sources, not one.** Lens covers the global corpus with a trial
+  token that expires 2026-10-06; EPO OPS is a longer-lived, free (Fair use)
+  complement with different coverage and rich IPCR classifications. Recording
+  both with `document_type='patent'` keeps the platform's patent view honest —
+  the `sources` table distinguishes them, so the UI can never imply one corpus.
+- **Enrichment is on by default and its cost is documented, not hidden.** The
+  alternative (search-only) would produce records with no title, which the schema
+  and the project's no-invention rule both forbid.
+- **A half-configured EPO credential pair is refused at build time.** OAuth2 needs
+  both halves, so `source_status()` reports it as unconfigured and names *both*
+  variables rather than failing later with a 401.
+- **OPS data is used, not redistributed.** Records store metadata plus an
+  Espacenet link and the EPO attribution string; no bulk raw downloads, per the
+  OPS terms (Article 3.2) supplied with the credentials.

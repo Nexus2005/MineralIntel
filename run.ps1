@@ -21,6 +21,13 @@
     logs     Tail the backend and frontend logs.
     ingest   Run a real CLI ingestion. Pass extra args after --, e.g.
              .\run.ps1 ingest -- --query "cobalt recycling" --country IN --limit 25
+    extract  Extract entity mentions into document_entities. Examples:
+             .\run.ps1 extract -- --seed-minerals --all   (first run)
+             .\run.ps1 extract -- --all                   (normal run)
+    e2e      Run the end-to-end API probe (scripts\e2e_check.py) against a
+             running backend. Exercises every route group, including write
+             paths that clean up after themselves. The stack must be up:
+             .\run.ps1 dev -Detach; .\run.ps1 e2e
 
 .PARAMETER Detach
     With `dev`: start the servers and return instead of blocking.
@@ -34,7 +41,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('dev', 'setup', 'migrate', 'test', 'status', 'start', 'stop', 'logs', 'ingest', 'help')]
+    [ValidateSet('dev', 'setup', 'migrate', 'test', 'status', 'start', 'stop', 'logs', 'ingest', 'extract', 'e2e', 'help')]
     [string]$Command = 'dev',
 
     [switch]$Detach,
@@ -426,6 +433,38 @@ function Invoke-Ingest {
     Write-Info "exit code: $code  (0 = succeeded/partial, 1 = failed)"
 }
 
+function Invoke-Extract {
+    Assert-Prerequisites
+    $cliArgs = @('-m', 'app.workers.extract_entities')
+    if ($Rest -and $Rest.Count -gt 0) {
+        $cliArgs += $Rest
+    } else {
+        # A bare `extract` seeds the gazetteer and sweeps pending documents.
+        $cliArgs += @('--seed-minerals', '--all')
+    }
+    Write-Step "Entity extraction: $($cliArgs[2..($cliArgs.Count - 1)] -join ' ')"
+    $code = Invoke-Native -File $PythonExe -Arguments $cliArgs -WorkingDirectory $BackendDir
+    Write-Info "exit code: $code"
+}
+
+function Invoke-E2E {
+    <#
+      End-to-end pass against a RUNNING stack. This is not the unit suite
+      (that is `test`): it talks to real servers over real HTTP, including
+      write endpoints, which create their own rows and delete them again.
+    #>
+    Assert-Prerequisites
+    if (-not (Test-PortInUse -Port $BackendPort)) {
+        Write-Err "backend is not listening on port $BackendPort - start it first:  .\run.ps1 dev -Detach"
+        throw 'e2e needs a running backend'
+    }
+    $base = "http://127.0.0.1:$BackendPort"
+    Write-Step "End-to-end API probe -> $base"
+    $code = Invoke-Native -File $PythonExe -Arguments @('-u', (Join-Path $Root 'scripts\e2e_check.py'), '--base-url', $base) -WorkingDirectory $BackendDir
+    if ($code -ne 0) { throw "e2e probe reported failures (exit $code)" }
+    Write-Ok 'e2e probe passed'
+}
+
 function Start-Stack {
     Assert-Prerequisites
     Write-Step 'Starting MineralIntel'
@@ -480,6 +519,8 @@ switch ($Command) {
     'status'  { Show-Status }
     'logs'    { Show-Logs }
     'ingest'  { Invoke-Ingest }
+    'extract' { Invoke-Extract }
+    'e2e'     { Invoke-E2E }
     'stop'    { Stop-All }
     'start'   { Start-Stack }
     'dev' {

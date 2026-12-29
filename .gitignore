@@ -22,21 +22,51 @@ dist/
 .env.*
 !.env.example
 
-# ---- Logs / local data ----
+# ---- Logs / local data / temp outputs ----
 *.log
+*.out
+*.err
+pytest_out.txt
 data/local/
 data/runs/*
 !data/runs/.gitkeep
-uv.out
-uv.err
-*.out
 
 # ---- Runner state (pids + logs) ----
 .run/
+
+# ---- UI reference assets, screenshots, scratch templates (do NOT commit) ----
+# Only curated README visuals live under docs/assets/
+/ChatGPT Image*.png
+/Screenshot*.png
+/*.mp4
+/*.jpg
+/*.jpeg
+/*.png
+/*.webp
+/builder.html
+/features.html
+/index.html
+/login.html
+/DESIGN-NOTES.md
+/_uiref_jpg/
+/_uiref_sm/
+/landing-page/
+/frontend/public/landing/
+/scripts/*_tmp.py
+/scripts/fix_*.py
+/scripts/patch_*.py
+/scripts/probe_*.py
+/scripts/mk_landing_css.py
+/scripts/mk_login_css.py
+/scripts/restore_media_map.py
+/scripts/sync_landing.py
+/scripts/verify_landing_bridge.js
+/backend/py.bat
+/backend/run_tests.bat
+/backend/run_new_tests.bat
 
 # ---- OS / editors ----
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
-*.err

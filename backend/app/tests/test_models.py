@@ -17,6 +17,7 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from app.models import Base
 
 EXPECTED_TABLES = {
+    "alerts",
     "audit_logs",
     "document_entities",
     "document_versions",
@@ -25,6 +26,9 @@ EXPECTED_TABLES = {
     "entity_relationships",
     "ingestion_jobs",
     "relationship_evidence",
+    "research_evidence",
+    "research_sessions",
+    "site_contents",
     "sources",
 }
 
